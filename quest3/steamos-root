@@ -149,6 +149,7 @@ CONF
 printf 'wireplumber.profiles = {\n  main = { monitor.bluez.seat-monitoring = disabled }\n}\n' > $NR/etc/wireplumber/wireplumber.conf.d/50-quest3-bluetooth.conf
 printf '%s\n' 'SUBSYSTEM=="input", ENV{ID_INPUT_JOYSTICK}=="?*", GROUP="input", MODE="0660"' 'SUBSYSTEM=="hidraw", KERNELS=="*:054C:*|*:057E:*|*:28DE:*|*:2DC8:*|*:045E:*", GROUP="input", MODE="0660"' > $NR/etc/udev/rules.d/99-quest3-gamepads.rules
 cp /etc/quest3-status $NR/opt/quest3/status
+cp /etc/quest3-clips $NR/opt/quest3/quest3-clips
 cp /etc/quest3-settings $NR/opt/quest3/settings
 printf '[Unit]\nDescription=Quest 3: a copy of the settings in memory\nDefaultDependencies=no\nAfter=systemd-tmpfiles-setup.service\n\n[Service]\nExecStart=/opt/quest3/settings\nRestart=always\nRestartSec=1\n' > $W/quest3-settings.service
 ln -sf ../quest3-settings.service $W/sysinit.target.wants/

@@ -1,0 +1,42 @@
+#!/usr/bin/python3
+import pathlib
+import re
+import sys
+
+WORDS = ("type", "minBufferTime", "maxSegmentDuration", "mediaPresentationDuration", "timeShiftBufferDepth", "timescale", "duration", "startNumber", "mimeType", "codecs", "width", "height", "frameRate", "bandwidth")
+
+
+def facts(text):
+    found = []
+    for name, value in re.findall(r'\b([A-Za-z]+)="([^"<>]{1,60})"', text):
+        if name in WORDS and re.fullmatch(r"[\w.,/:+ -]+", value) and f"{name}={value}" not in found:
+            found.append(f"{name}={value}")
+    return " ".join(found)
+
+
+def pieces(folder):
+    told = []
+    for kind, name in (("picture", "0"), ("sound", "1")):
+        files = sorted((int(number[1]), file.stat()) for file in folder.glob(f"chunk-stream{name}-*.m4s") if (number := re.search(r"-(\d+)\.m4s$", file.name)))
+        if not files:
+            continue
+        sizes = [s.st_size for _, s in files]
+        steps = [b.st_mtime - a.st_mtime for (_, a), (_, b) in zip(files, files[1:])] or [0]
+        missing = files[-1][0] - files[0][0] + 1 - len(files)
+        told.append(f"{kind}: {len(files)} pieces, {sum(sizes) // 1000} kB, largest {max(sizes) // 1000} kB, {missing} missing, written every {sum(steps) / len(steps):.1f} s, {max(steps):.1f} s at most")
+    return "; ".join(told) or "no pieces"
+
+
+def main(root):
+    lists = sorted(pathlib.Path(root).glob("*/gamerecordings/**/session.mpd"), key=lambda p: p.stat().st_mtime)
+    print(f"recordings kept: {len(lists)}")
+    for file in lists[-3:]:
+        try:
+            print("recording: " + facts(file.read_text(errors="replace")))
+            print("recording: " + pieces(file.parent))
+        except OSError as error:
+            print(f"recording: {error.strerror}")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1])

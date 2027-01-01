@@ -195,6 +195,20 @@ recordings() {
   say "== recording, $now lines"
   tail -n 20 /tmp/quest3-recorder.log 2>/dev/null | lines 300
   echo "$size" | sort | tail -n 6 | lines 300
+  grep -a -h 'q2vrdisplay: screenshots:' /var/log/q3s/vrlogs/vr*-stdout.txt 2>/dev/null | tail -n 4 | lines
+  timeout 20 python3 /opt/quest3/quest3-clips "$(echo /home/steamos/.local/share/Steam/user*/)" 2>&1 | lines 400
+}
+playing() {
+  local ids now used
+  ids=$(pgrep -d, steamwebhelper) || return
+  now=$(cat $(echo "$ids" | sed 's#[0-9]*#/proc/&/stat#g; s/,/ /g') 2>/dev/null | sed 's/.*) //' | awk '{ n += $12 + $13 } END { print n + 0 }')
+  used=$(((now - ${pages:-$now}) / (SECONDS - ${pages_at:-0} + 1)))
+  pages=$now
+  pages_at=$SECONDS
+  [ "$used" -gt 90 ] && [ "${pages_told:-0}" -lt 20 ] || return
+  pages_told=$((${pages_told:-0} + 1))
+  say "== Steam's pages use $used % of a core, $(grep -E 'MemAvailable|SwapFree' /proc/meminfo | xargs)"
+  top -b -H -d 2 -n 2 -p "$(echo "$ids" | cut -d, -f1-20)" 2>/dev/null | awk '/^top/ { n++ } n == 2 && $9 > 5 { print $9 " % " $12 " " $13 }' | head -n 8 | lines
 }
 streams() {
   size=$(wc -c /tmp/quest3-decoder.log /tmp/quest3-stream.log 2>/dev/null)
@@ -243,7 +257,7 @@ for ((round = 0; ; round++)); do
     for zone in /sys/class/thermal/thermal_zone*; do echo "$(cat "$zone/temp" 2>/dev/null) $(cat "$zone/type")"; done | sort -n | tail -n 3 | lines
     say "report finished"
   fi
-  [ $((round % 5)) -ne 4 ] || { games ""; pictures; bindings; screenshots; recordings; streams; }
+  [ $((round % 5)) -ne 4 ] || { games ""; pictures; bindings; screenshots; recordings; streams; playing; }
   [ $((round % 20)) -ne 19 ] || { heat; clocks 2> /run/quest3-clocks; [ ! -s /run/quest3-clocks ] || lines < /run/quest3-clocks; paints; timing; crowd; triggers; [ ! -s /run/q3sgame ] || { room; worker; letters; }; }
   case "$(cat /tmp/q3svr/state 2>/dev/null)" in
     running)
