@@ -790,6 +790,64 @@ The wait is compiled on GitHub, the rest is not.
 - The world froze again before a game ran on the PC. It stayed in place when the head turned and recovered by itself. Of the PC's pictures in the 20 seconds before the menu was opened 156 and 111 of 720 showed the same as the one before, otherwise 0 to 18. So the PC kept sending new pictures, with more repeats than usual; a still head gives repeats too.
 - The PC's SteamVR lists no game during this stream.
 
+**Twelfth try (2027-01-01, log `steamos-own-20270101-154054`, Gorilla Tag on the PC, a stream of 294 seconds): the pictures get lost in the headset, and SteamVR changes its mind about when to show them.**
+
+- The PC is not the cause. Its SteamVR counts 72 pictures a second from Gorilla Tag, no packets were lost, and for most of the game no picture was a repeat. In the headset 12 to 29 of 128 were not shown and as many were shown twice. The wearer saw it stutter the whole time.
+- The display is not the cause either: 720 presents and 720 flips every 10 seconds, each exactly one refresh apart.
+- SteamVR switches, every 2 to 20 pictures, between showing a picture at the refresh it predicted and one refresh earlier. Each switch leaves a picture out or shows one twice. Why it switches is not known. From `vrcompositor` (read only): it takes the newest picture only if that was predicted for exactly the coming refresh, otherwise an older one.
+- The "hand-over" lines cannot show the stream: `stream-env` switches the display layer off for Valve's client, so its pictures are not counted there.
+- The refresh numbers our layer gives SteamVR were read again in the source and look right. That they never jump is not measured.
+- The world froze again, after the game had started, the wearer thinks. Around that time 318, 60 and 68 of 720 pictures were repeats. That fits in part, the cause is open.
+
+**Thirteenth try (2027-01-01, log `steamos-own-20270101-160048`, Gorilla Tag on the PC, a stream of 123 seconds): planning ahead does not help.** SteamVR has a setting for each program, `additionalFramesToPredict`. During the stream `q2vrdash` tried 0, 1 and 2 and would have kept another value than 0 only if it was clearly better. The counts for each value are lost: `steamos-status` only passes on lines with certain words, and the new ones had none of them. But SteamVR's own numbers show 16 to 28 of 128 pictures not shown from the first to the last measurement, so none of it cured the stutter. The wearer saw no change and felt the hands late; whether the setting caused that is not known. It is taken out again. The world did not freeze this time.
+
+- Read again in the log of the tenth try: a wait of 6 ms moved SteamVR's "frame ready" from -5.2 to -0.2 ms, and as many pictures were lost. So the moment of handing over is not the cause.
+
+**Built for the next try: the client with our display layer.** Programs tell SteamVR through a shared signal (a timeline semaphore) that the graphics chip has finished a picture. The graphics driver cannot share such a signal between programs; the display layer does it instead, for SteamVR, Steam and the headset's games. Only Valve's streaming client ran without the layer, since the Quest 2 version. So SteamVR may never learn when its pictures are finished. That is a suspicion, not proven. `stream-env` now switches the layer on, without its changes to the layout of pictures. If the client ends within 20 seconds, the next stream runs without the layer again. The log now also gets the client's messages about these signals, and the "hand-over" lines should show the stream's pictures.
+
+**Fourteenth try (2027-01-01, log `steamos-own-20270101-161540`, Gorilla Tag on the PC, a stream of 82 seconds): the client runs with our display layer. Smoother, says the wearer, but not proven.**
+
+- It connected at the first try, the colours are right, the hands no longer feel late.
+- Pictures not shown of 128: 20, 17, 10 and 12, on average 15. The eight streams before with three or more measurements had 19 to 21 on average, single ones as low as 12. Four measurements are too few to tell this from chance.
+- **Something else was different too.** The PC measured a ping of 0.0 ms and a bandwidth of 0.0 Mbit/s, and sent only about 20 Mbit/s over cable and Wi-Fi together instead of 134 to 263 over the cable. It counted 5709 of 6100 pictures as mispredicted (35 to 621 a stream before) and 145 as not displayed (8 to 71 before). A ping of 0.0 was also measured once in the tenth try, without the layer, in the stream whose world stood still at first. So it is open whether the layer causes this.
+- The suspicion about the signals is not confirmed: the "hand-over" lines still show no pictures of the stream, and the client's log has no message about signals.
+
+Next: the same start image once more, for longer. If the ping is 0.0 again, the layer is the likely cause.
+
+**Fifteenth try (2027-01-01, log `steamos-own-20270101-162426`, the same start image, 67 seconds and a second short stream): the display layer does not help.**
+
+- Pictures not shown of 128: 24, 19, 26 and 21, as many as without the layer. The wearer saw it stutter again. The PC measured a normal ping (1.1 to 6 ms) and sent 237 Mbit/s over the cable, so the layer is not the cause of the ping of 0.0 in the fourteenth try either.
+- So the smoother stream before was not the layer's doing. It was the one in which the PC sent about 20 Mbit/s; whether that made it smoother is not known.
+- No "hand-over" lines and no messages about signals this time either. The layer is taken out of the client again.
+- **The world froze around the start of Gorilla Tag on the PC.** The game connected to the PC's SteamVR at 16:26:42, and in the 10 seconds up to about 16:26:58 the PC sent 209 of 720 pictures that were the same as the one before; in most other stretches it was 0. So the freeze looks like the PC repeating its last picture while the game loads, not like a fault in the headset. That it is the same for every freeze is not proven.
+- The stream ended because the wearer opened the menu and closed it, not by a crash.
+- Open suspect: with `enableLinuxVulkanAsync` the graphics chip itself chooses late which picture to show. Switching it off (`vrasync` 0) is no way to test that: without it SteamVR ended at its start on this headset (test 10).
+
+**What SteamVR decides for each picture, as built for the next try.** During a stream `q2vrdash` writes every 10 seconds, for the last 128 pictures: how often each was shown, for which refresh it was planned, when it was first seen and whether that was wrong ("measured choice"). The times of the pictures are put side by side for steady stretches and for the moments before a picture is shown twice or left out. Beside it runs a check of SteamVR's refresh counter ("measured refreshes"): whether the number and the time it gives ever disagree. It changes nothing about the stream. The old list of single pictures is gone; only 40 lines a minute reached the log and a stream wrote about twice as many, so parts of the earlier measurements were missing. Now it is 90.
+
+**Sixteenth try (2027-01-01, log `steamos-own-20270101-163355`, three minutes of Gorilla Tag): SteamVR draws twice in some refreshes, and each stutter is that second drawing starting or stopping.**
+
+- 12 to 29 of 128 pictures were not shown in 18 of 20 measurements. In the first and the last one the stream gave no pictures of its own and nothing was lost. The wearer saw it stutter the whole time.
+- There are two steady states. In one SteamVR calls each picture wrongly shown (`1001`), in the other rightly (`1110`). Going from the first to the second shows a picture twice (`2111`), going back leaves one out (`0000`). Nothing else ever happens, and each state lasts 1 to 54 pictures.
+- In the right state SteamVR's drawing is finished at 11.2 ms, as planned. In the wrong state it is finished later by exactly the time of one drawing (12.3 ms with 1.1 ms of work, 13.5 with 2.1). So there it draws a second time.
+- The moment a picture arrives does not separate the two states, in this log or in the tenth try, where it arrived 5 ms later.
+- From `vrcompositor` (read only): its loop `UpdateAsync` waits for new pictures and ends that wait early ("running start"), by an estimate from its own last times. What makes it draw a second time was not found in the code.
+- The check of the refresh counter wrote nothing: it only looked for SteamVR's older interface when the newest was missing. Repaired.
+
+**Seventeenth try, 2027-01-01 16:50: SteamVR without that early end does not help.** Log `steamos-own-20270101-165034`. SteamVR's command `async_mode_running_start_toggle` was switched to and fro every 30 seconds during a stream. Not shown: 721 of 4568 pictures with the early end (15.8 %), 714 of 4427 without (16.1 %). The trial is taken out again. The refresh counter is fine too: number and time never differed by a whole refresh, 1.8 ms at most.
+
+**What Quest1-SteamOS found, compared with the Quest 3.** Its `docs/performance.md` describes a SteamVR that drew 74 times a second on a 71.8 Hz screen, because the layer answered the wait for the next refresh at once. That is not so here: 720 waits in 10 s are registered and answered, all at the refresh. The thread that waits wakes up too late up to 66 times in 10 s, but pictures also get lost in streams where that never happens. Its stream got smooth with its own program in place of SteamVR's last step (Monado) and with changes to the times the client tells the PC.
+
+**Recordings are dark: the brightness curve was undone twice.** `q3view.frag` (test 45) turns the screens' picture into the picture for screenshots and recordings. It was written for a source without a curve of its own (`f44`, `B8G8R8A8_UNORM`, all logs up to 04:24). In `steamos-own-20270101-141553` the source is `f50`, `B8G8R8A8_SRGB`. The graphics chip then undoes the curve when it reads, and the shader did it again: dark colours get much darker, and colours shift. The display layer now prepares the step for both kinds and chooses by the source. Seen in the log for a screenshot, not yet for a recording. Needs a GitHub build, not tried yet.
+
+**Recordings stop while they are played back.** Open. What is known:
+
+- SteamVR draws the recording's picture with 1920x1080, Steam stores it with 3840x2160. The larger size brings no detail, but four times the pixels to play back.
+- Steam's pages try the video chip once at the start: `Could not open /dev/video-dec0: Permission denied`. So they most likely play with the processor.
+- Quest1-SteamOS has no answer for this: its notes speak of recording only for Remote Play, which uses the same steps as our `recorder.so`.
+
+`quest3/steamos-clips` now writes for the last three recordings what Steam's player reads (size, codec, length of the pieces, missing pieces), without names. `steamos-status` writes how much of the processor Steam's pages use when it is more than 90 % of a core (`Steam's pages use`).
+
 Not known yet: whether the PC then sends a picture, whether the colours are right, also behind an open menu (SteamVR's shaders are newer than the ones the Quest 2 version replaced), and how smooth it is over Wi-Fi.
 
 Tests: `quest3/src/decoder_check.sh` with a made-up chip, which also runs in the GitHub build, and `quest3/test_stream.py`.
