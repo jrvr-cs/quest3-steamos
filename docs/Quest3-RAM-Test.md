@@ -540,11 +540,18 @@ The bridge also joins a packet with only headers to the picture after it, becaus
 
 | Command in SteamOS | What it does |
 | --- | --- |
-| `record chip` | Loads the driver, encodes 60 small and 120 large test pictures with the same calls as Steam, and only if that works lets Steam use the chip, until SteamOS restarts |
+| `record chip` | Loads the driver, encodes 60 small and 120 large test pictures with the same calls as Steam, and only if that works lets Steam use the chip, now and after each start |
 | `record check` | The large test again, with the time for each picture. The result is `/tmp/quest3-recorder.h264` |
-| `record cpu` | The next recording uses the processor again |
+| `record cpu` | Recordings use the processor, now and after each start |
 
-The driver is not loaded at the start on purpose: nobody has loaded it on this headset yet, and after a crash the kernel restarts the headset, which starts Quest OS as long as SteamOS is not permanent. `record chip` switches that restart off first (`kernel.panic` 0). After a crash the headset then stands still, and Volume Down and Power lead to the boot menu.
+**Since 1 January 2027 the chip is switched on at each start**, by `quest3-record.service` (`record auto`), 20 s after SteamVR runs. It makes the same test first. Tried in `steamos-own-20270101-184321`: switched on after 85 s, and a recording was made with it. After a second start `record` said the same; that start has no log on the PC. The note after a crash was only tested on the PC.
+
+- **After a crash it stays off.** A note is on the disk while the chip is tested (`/var/lib/quest3/recorder.test`) and while Steam records with it (`recorder.busy`). When a start finds a note of an earlier start, it becomes `recorder.crashed`, and recordings use the processor until `record chip` is typed. `record` alone says which state it is in.
+- **What counts as a crash:** everything that ends SteamOS in these moments without a shutdown, so also an empty battery or a held Power button during a recording. Outside of them it does not.
+- **The side effect:** loading the driver sets `kernel.panic` to 0, now in each start. After any crash of the kernel the headset stands still and does not restart by itself. Power has to be held.
+- `stream on` and `record` load the driver one after the other (`/run/quest3-video.lock`).
+
+Before that the driver was not loaded at the start on purpose: nobody had loaded it on this headset yet, and after a crash the kernel restarts the headset, which starts Quest OS as long as SteamOS is not permanent. `record chip` switches that restart off first (`kernel.panic` 0). After a crash the headset then stands still, and Volume Down and Power lead to the boot menu.
 
 The firmware `vpu33_4v.mbn` (the name is in the headset's device tree) was taken from the backup of `vendor`. `quest3/tracking.py` copies it from now on. It belongs to Qualcomm and is not in git.
 
@@ -851,7 +858,9 @@ Next: the same start image once more, for longer. If the ping is 0.0 again, the 
 - Steam limits the size itself: Settings, Game Recording, `Maximum video height` (`gamerecording_video_maxheight`, 0 is `No Limit`, the default). 1080 is a quarter of the pixels and the size SteamVR draws. Tried in `steamos-own-20270101-181142`: Steam recorded 3840x1080, so the picture is stretched, and playback still stops. The `Media` thread stays at 81 to 84 % of a core, as with 3840x2160.
 - Why it is stretched: in VR Steam records with exactly its largest size. Its program takes 3840x2160 when `gamestream_enable_video_h265` is on and 1920x1200 when it is off. The height limit then cuts the height only. Off and 1080 together should give 1920x1080.
 - `quest3/steamos-recording` now sets both in Steam's `localconfig.vdf` before Steam starts (`GameRecording/VideoMaxHeight` 1080, `GameStream/EnableVideoH265` 0). It keeps what is set already and leaves the file alone when it does not look as expected. Once recordings were changed in Steam's menu the part it looks for is there. Needs no GitHub build. Tried in `steamos-own-20270101-182844`: Steam recorded 1920x1080 with 6000 kbit/s, the picture is not stretched, it plays smoothly and the sound is in sync.
-- The `Media` thread uses 57 to 58 % of a core with 1920x1080, before 81 to 86 %. The clip was 49 s long. `steamos-status` now also writes the cores' speed and the cores and priority of the player's thread while Steam's pages are busy.
+- The `Media` thread uses 57 to 58 % of a core with 1920x1080, before 81 to 86 %. The clip was 49 s long.
+- Open: in `steamos-own-20270101-184321` playback sped up at times. The recording has 878 pictures for 14.5 s, which is right. The battery was at 3 %, the hottest point at 89 to 92 degrees and the load at 17 to 19, so the player may have fallen behind and caught up. Not proven. `quest3/steamos-clips` now writes how long each picture of a recording lasts (`recording: pictures`): when they are even, the recording is fine and the player is the cause. Next try: `Maximum frame rate` 30 in Steam's recording settings.
+- `steamos-status` now also writes the cores' speed and the cores and priority of the player's thread while Steam's pages are busy.
 - Quest1-SteamOS has no answer for this: its notes speak of recording only for Remote Play, which uses the same steps as our `recorder.so`.
 
 `quest3/steamos-clips` now writes for the last three recordings what Steam's player reads (size, codec, length of the pieces, missing pieces), without names. `steamos-status` writes how much of the processor Steam's pages use when it is more than 90 % of a core (`Steam's pages use`).

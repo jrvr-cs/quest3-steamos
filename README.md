@@ -22,7 +22,7 @@ This runs the Steam Frame's ARM version of SteamOS on the Quest 3. It is not an 
 | Windows VR games | Gorilla Tag and Beat Saber run, below full speed |
 | Sleep, waking by putting the headset on | Works |
 | Screenshots | Work |
-| Recordings | Work. Much smoother with the video chip, which `record chip` in the terminal switches on until the next restart |
+| Recordings | Work. The video chip makes them, switched on by itself after each start. `record cpu` in the terminal goes back to the processor |
 | Backup of Quest OS | Works |
 | Passthrough | Not yet |
 
