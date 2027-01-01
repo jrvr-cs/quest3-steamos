@@ -34,7 +34,7 @@ Updated 2027-01-01.
 | Sound after a sleep | Was gone after a sleep of 145 s (test 51). Waking now checks that it is on again, not tried yet |
 | X and Y on the left controller | Work in Gorilla Tag, before and after sleep (test 53) |
 | Recording in Steam | Works. On the video chip all 4095 pictures of 3840x2160 were encoded there, much smoother than on the processor (test 54). Switched on with `record chip` |
-| Streaming VR games from a PC | The decoder passes its tests on the headset, also with a change of size. The PC's picture arrives in the right colours, over the USB cable too. The headset and the PC share one menu. Since then the PC sends 10-bit video, which shows in wrong colours; the chip's 8-bit output of it is wrong and its 10-bit output exact, so the bridge turns it into 8 bits itself; not tried on the headset yet. Not smooth yet, cause open. Switched on with `stream on` |
+| Streaming VR games from a PC | The decoder passes its tests on the headset, also with a change of size. The PC's picture arrives in the right colours, over the USB cable too. The headset and the PC share one menu. The PC sends 10-bit video, which the bridge turns into 8 bits in about 2 ms a picture; the colours are right. Not smooth yet, cause open. Switched on with `stream on` |
 | Starting SteamVR a second time | Black screens and no tracking when it fell asleep meanwhile. Fixed, not tried yet |
 | Sleeping by itself, 60 s after it was taken off | Works (test 51). Off: `echo 0 \| sudo tee /var/lib/q3s/autosleep` |
 | Quick return of the PC after a replug | Works, the PC window too (test 51) |

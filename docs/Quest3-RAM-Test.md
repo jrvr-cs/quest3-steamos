@@ -760,6 +760,16 @@ The wait is compiled on GitHub, the rest is not.
 - Green lines on the floor again after the stream, cause open.
 - The client crashed again when the stream ended (segmentation fault). A second stream started 15 s later.
 
+**Ninth try (2027-01-01, log `steamos-own-20270101-141553`, a stream of 49 seconds): the colours are right, in the game and in the menu.**
+
+- `stream on`: 60 of 60 pictures of the 10-bit test video were right, 2.3 ms each. In the stream turning one picture of 1216x4864 into 8 bits took 1.8 to 2.0 ms on average after the first second, 3.4 at most.
+- The PC now calls most pictures `DecodeSlow` (1030 of 1073 in 15 s), which it did not before. It still counted none as not displayed in the second and third stretch.
+- The buttons, sticks and the lens wheel work with the merged pull request 1.
+- **Stutter:** 14 to 23 of 128 pictures not shown, as before. The wearer was not sure, perhaps a little smoother.
+- **New, not tried yet:** the bridge looks for the best moment itself (`quest3/src/decoder_steady.h`). After 5 s it tries waits of 0 to 12 ms for 3 s each, asks SteamVR each time how many of the last 128 pictures were not shown, and keeps the best one. It stays at 0 if none is clearly better. If it gets much worse later it looks again. The log has all seven numbers ("pictures left out"), also if none helps.
+- **The picture froze for a while until the Steam menu was opened.** Cause open. Before the menu was opened at 14:18:53 the PC counted 1073 pictures in 15 s and none as not displayed, so they kept coming; whether the game itself stood still is not known.
+- **Green lines:** a photo shows a green rectangle whose lines lie on the tiles of SteamVR's empty room. It looks like the play area marked on that floor, and not like a fault of the picture. What switches it on after a stream is not known; SteamVR says the edges of the play area are not shown.
+
 Not known yet: whether the PC then sends a picture, whether the colours are right, also behind an open menu (SteamVR's shaders are newer than the ones the Quest 2 version replaced), and how smooth it is over Wi-Fi.
 
 Tests: `quest3/src/decoder_check.sh` with a made-up chip, which also runs in the GitHub build, and `quest3/test_stream.py`.
