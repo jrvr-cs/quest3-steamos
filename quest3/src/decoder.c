@@ -172,6 +172,15 @@ static double moment(void)
 	return now.tv_sec * 1e3 + now.tv_nsec / 1e6;
 }
 
+static void rest_until(double then)
+{
+	struct timespec at = { then / 1e3 };
+	at.tv_nsec = (then - at.tv_sec * 1e3) * 1e6;
+	while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &at, NULL) == EINTR) continue;
+}
+
+#include "decoder_steady.h"
+
 static void turn(struct decoder *d, struct pair *p)
 {
 	double before = moment();
@@ -608,6 +617,7 @@ EXPORT void *VR_GetGenericInterface(const char *name, int *error)
 	void *face = real ? real(name, error) : NULL;
 	pthread_mutex_lock(&lock);
 	if (name) hand(face, name);
+	if (name) steady(face, name);
 	pthread_mutex_unlock(&lock);
 	return face;
 }
