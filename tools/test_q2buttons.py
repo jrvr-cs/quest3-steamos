@@ -304,7 +304,18 @@ with tempfile.TemporaryDirectory() as tmp:
     g['request'] = broken; g['step'](); assert g['power_menu'] is pm and got[-1][0] == '5', 'the power menu stays'
     g.update(mm=b'x' * 200, oss=False); g['step'](); assert got[-2] == b'x' * 200; g['oss'] = True; g['step'](); assert got[-2] is None
 said = []; g = dict(log=said.append)
-exec('def each_report' + dash.split('def each_report', 1)[1].split('\ndef where_report', 1)[0], g)
-g['each_report']([types.SimpleNamespace(index=n, presents=n % 3, reproj=0x14, newFrameReady=-1.3, compUpdateStart=6.5, compUpdateEnd=7.0, totalRenderGpu=1.4, waitGetPosesCalled=-15.2) for n in range(1063, 999, -1)])
-assert len(said) == 6 and said[0].startswith('measured pictures: 16 x2 f14 in -1.3 pick 6.5-7.0 gpu 1.4 asked -15.2 | 17 x0') and said[-1].count('|') == 7 and max(map(len, said)) < 700, said
+exec('CHOICE = ' + dash.split('\nCHOICE = ', 1)[1].split('\ndef where_report', 1)[0], g)
+shows = ([1] * 6 + [2] + [1] * 4 + [0]) * 11
+g['choice_report']([types.SimpleNamespace(index=n + 1000, presents=c, vsyncsReady=n % 12 > 5, vsyncsToFirstView=1, mispresented=n % 12 < 6, newPosesReady=-5.2, newFrameReady=-5.1, compUpdateStart=8.5, compUpdateEnd=13.5, compRenderStart=8.6, totalRenderGpu=5.5, compCpu=1.4, presentCallCpu=0.2) for n, c in reversed(list(enumerate(shows[:128])))])
+assert said[0].startswith('measured choice, shown/planned/seen/wrong: 1000 1011 1011') and [x.split(':')[0] for x in said[1:-1]] == ['measured choice, planned 0 steady', 'measured choice, planned 1 steady', 'measured choice, planned 1 then one left out', 'measured choice, planned 1 then twice'], said
+words = re.search(r'grep -a "(frame timing[^"]*)" "\$file" \| tail', (R.parent.parent / 'quest3/steamos-status').read_text(encoding='utf-8'))[1].split('\\|')
+def refreshes(at):
+    g['refreshes'].__init__(); k = len(said)
+    for n in range(500):
+        t = 5000 + n * 0.0203; c, late = at(t); g['refreshes'].add(t, t - c * 0.01389 - late, c)
+    g['refreshes'].report(said.append); return said[k]
+good = refreshes(lambda t: (int(t / 0.01389), 0)); bad = refreshes(lambda t: (int(t / 0.01389) - (int(t * 50) % 50 == 0), 0.01389 * (int(t * 50) % 50 == 0)))
+assert ' 0 times by more than 1 ms, 0 times by a whole refresh, number went back 0 times' in good and 'every 13.890 ms' in good, good
+assert ' 0 times by a whole' not in bad, bad
+assert all(any(w in x for w in words) and len(x) < 880 for x in said), [len(x) for x in said]
 print('ok')

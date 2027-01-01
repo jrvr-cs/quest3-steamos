@@ -5127,6 +5127,10 @@ class Menu:
         else: raise OSError('no IVRSystem function table')
         m.poses = ctypes.CFUNCTYPE(None, i32, flt, ctypes.POINTER(Pose), u32)(ctypes.cast(p, ctypes.POINTER(ctypes.c_void_p))[i])
         m.tick = ctypes.CFUNCTYPE(ctypes.c_bool, ctypes.POINTER(flt), ctypes.POINTER(u64))(ctypes.cast(p, ctypes.POINTER(ctypes.c_void_p))[5]) if i == 11 else None
+        for ver in (b'FnTable:IVRSystem_023', b'FnTable:IVRSystem_022'):
+            if m.tick: break
+            e = i32(0); p = vr.VR_GetGenericInterface(ver, ctypes.byref(e))
+            if p and not e.value: m.tick = ctypes.CFUNCTYPE(ctypes.c_bool, ctypes.POINTER(flt), ctypes.POINTER(u64))(ctypes.cast(p, ctypes.POINTER(ctypes.c_void_p))[5])
         m.power, m.ask, m.tile, m.dot = (m.overlay(n, png, w, o) for n, png, w, o in (('panel', PANEL_PNG, MENU_W, 100), ('ask', ASK_PNG, MENU_W, 100),
             ('tile', TILE_PNG, MENU_W * TILE[0] / PANEL[0], 101), ('dot', DOT_PNG, DOT_W, 102)))
         for p in (m.power, m.ask): m.input(p, 1); m.scale(p, (flt * 2)(*PANEL)); m.flag(p, 1 << 16, True)   # mouse events; the controllers' lasers work on it
@@ -5443,10 +5447,32 @@ def timing_report():
         with open('/dev/kmsg', 'w') as k: k.write('q2-vr: ' + msg[:1000] + '\n')
     except Exception:
         pass
-def each_report(fr):
-    fr = sorted(fr, key=lambda x: x.index)[-48:]
-    for k in range(0, len(fr), 8):
-        log('measured pictures: ' + ' | '.join('%d x%d f%x in %.1f pick %.1f-%.1f gpu %.1f asked %.1f' % (x.index % 1000, x.presents, x.reproj, x.newFrameReady, x.compUpdateStart, x.compUpdateEnd, x.totalRenderGpu, x.waitGetPosesCalled) for x in fr[k:k + 8]))
+CHOICE = (('poses', 'newPosesReady'), ('in', 'newFrameReady'), ('pick', 'compUpdateStart'), ('picked', 'compUpdateEnd'), ('draw', 'compRenderStart'), ('gpu', 'totalRenderGpu'), ('cpu', 'compCpu'), ('call', 'presentCallCpu'))
+def choice_report(fr):
+    fr = sorted(fr, key=lambda x: x.index)
+    if len(fr) < 30: return
+    log('measured choice, shown/planned/seen/wrong: %d ' % fr[0].index + ' '.join('%d%d%d%d' % tuple(min(v, 9) for v in (x.presents, x.vsyncsReady, x.vsyncsToFirstView, x.mispresented)) for x in fr))
+    kinds = {}
+    for a, x, b in zip(fr, fr[1:], fr[2:]):
+        if x.presents and a.presents: kinds.setdefault('planned %d %s' % (x.vsyncsReady, 'then twice' if x.presents > 1 else 'then one left out' if not b.presents else 'steady'), []).append(x)
+    for kind, xs in sorted(kinds.items()):
+        log('measured choice, %s: %d pictures, ms %s' % (kind, len(xs), ', '.join('%s %.1f (%.1f to %.1f)' % (name, sum(v) / len(v), min(v), max(v)) for name, f in CHOICE for v in [[getattr(x, f) for x in xs]])))
+    log('measured choice, the last ones, in/pick/picked/gpu: ' + ' '.join('%dx%d:%.1f/%.1f/%.1f/%.1f' % (x.index % 1000, x.presents, x.newFrameReady, x.compUpdateStart, x.compUpdateEnd, x.totalRenderGpu) for x in fr[-32:]))
+class Refreshes:
+    def __init__(s): s.seen = []
+    def add(s, now, since, count):
+        if len(s.seen) < 2000: s.seen.append((now - since, count))
+    def report(s, say=log):
+        seen, s.seen = s.seen, []
+        if len(seen) < 50 or seen[-1][1] - seen[0][1] < 50: return
+        steps = sorted((b[0] - a[0]) / (b[1] - a[1]) for a, b in zip(seen, seen[1:]) if b[1] > a[1])
+        each = steps[len(steps) // 2]
+        off = [t - n * each for t, n in seen]; mid = sorted(off)[len(off) // 2]
+        each += sum((t - n * each - mid) * (n - seen[0][1] - (seen[-1][1] - seen[0][1]) / 2) for t, n in seen) / max(1e-9, sum((n - seen[0][1] - (seen[-1][1] - seen[0][1]) / 2) ** 2 for _, n in seen))
+        off = [t - n * each for t, n in seen]; mid = sorted(off)[len(off) // 2]; off = [1000 * (v - mid) for v in off]
+        say('measured refreshes: asked %d times, one every %.3f ms, the number and its time differ by %.2f to %.2f ms, %d times by more than 1 ms, %d times by a whole refresh, number went back %d times' % (len(seen),
+            1000 * each, min(off), max(off), sum(abs(v) > 1 for v in off), sum(abs(v) > 600 * each for v in off), sum(b[1] < a[1] for a, b in zip(seen, seen[1:]))))
+refreshes = Refreshes()
 def where_report():
     if not power_menu: return
     for origin, name in ((0, 'seated'), (1, 'standing'), (2, 'raw')):
@@ -5576,8 +5602,9 @@ def step():
     if timings and time.time() - t_timing > (10 if os.path.exists('/tmp/q2dashreq') or os.path.exists(STREAM) else 60):      # often only for the benchmarks
         t_timing = time.time()
         try:
-            timing_report(); where_report(); drawn_report()
-            if os.path.exists(STREAM): each_report(frames(64))
+            timing_report(); drawn_report()
+            if os.path.exists(STREAM): choice_report(frames(128)); refreshes.report()
+            else: where_report()
         except Exception as e: log('frame timing: %s' % e); timings = None
     if timings and tuner and time.time() - t_tune > 10:
         t_tune = time.time()
@@ -5590,6 +5617,9 @@ def step():
 while True:
     slow = tick % 5 == 0 or power_menu and power_menu.pose; tick += 1
     if slow: step()
+    if timings and streams is not None and power_menu and power_menu.tick:
+        since = ctypes.c_float(0); number = u64(0); now = time.clock_gettime(time.CLOCK_MONOTONIC)
+        if power_menu.tick(ctypes.byref(since), ctypes.byref(number)): refreshes.add(now, since.value, number.value)
     if mm is None and HANDS:
         try:
             oss = os.path.exists(OSS); fresh = time.time()
