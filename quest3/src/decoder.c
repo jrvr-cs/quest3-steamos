@@ -51,12 +51,15 @@ static int raw_poll(struct pollfd *p, int wait) { return poll(p, 1, wait); }
 
 struct memory { int fd, queued; char *at; size_t size; };
 struct pair { int from, to; char *in, *out; size_t in_size, out_size; ino_t who; };
+#include "decoder_same.h"
+
 struct decoder {
 	int fd, heap;
 	struct pair pair[ROOM];
 	size_t ten_size, eight_size;
 	double spent, longest;
-	unsigned turned;
+	unsigned turned, same;
+	uint16_t seen[SAME_POINTS];
 	struct memory memory[ROOM];
 	uint32_t count, size;
 	struct v4l2_control kept[16];
@@ -172,15 +175,6 @@ static double moment(void)
 	return now.tv_sec * 1e3 + now.tv_nsec / 1e6;
 }
 
-static void rest_until(double then)
-{
-	struct timespec at = { then / 1e3 };
-	at.tv_nsec = (then - at.tv_sec * 1e3) * 1e6;
-	while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &at, NULL) == EINTR) continue;
-}
-
-#include "decoder_steady.h"
-
 static void turn(struct decoder *d, struct pair *p)
 {
 	double before = moment();
@@ -188,6 +182,7 @@ static void turn(struct decoder *d, struct pair *p)
 	raw_ioctl(p->from, DMA_BUF_IOCTL_SYNC, &read);
 	raw_ioctl(p->to, DMA_BUF_IOCTL_SYNC, &write);
 	ten_to_eight(p->in, p->out, d->eight_size);
+	d->same += same_as_before(d->seen, p->in, d->ten_size);
 	read.flags = DMA_BUF_SYNC_END | DMA_BUF_SYNC_READ;
 	write.flags = DMA_BUF_SYNC_END | DMA_BUF_SYNC_WRITE;
 	raw_ioctl(p->to, DMA_BUF_IOCTL_SYNC, &write);
@@ -198,7 +193,8 @@ static void turn(struct decoder *d, struct pair *p)
 	if (++d->turned != 30 && d->turned % 720) return;
 	unsigned count = d->turned == 30 || d->turned == 720 ? d->turned == 30 ? 30 : 690 : 720;
 	say("10 bits turned into 8: %.1f ms each, %.1f ms at most, %zu bytes", d->spent / count, d->longest, d->eight_size);
-	d->spent = d->longest = 0;
+	say("%u of %u pictures show the same as the one before", d->same, count);
+	d->spent = d->longest = d->same = 0;
 }
 
 static int start(int flags)
@@ -617,7 +613,6 @@ EXPORT void *VR_GetGenericInterface(const char *name, int *error)
 	void *face = real ? real(name, error) : NULL;
 	pthread_mutex_lock(&lock);
 	if (name) hand(face, name);
-	if (name) steady(face, name);
 	pthread_mutex_unlock(&lock);
 	return face;
 }

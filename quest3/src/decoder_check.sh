@@ -7,8 +7,8 @@ ${CC:-clang} -g -fsanitize=address,undefined -Wall -o "$out/hand" decoder_hand_c
 "$out/hand"
 ${CC:-clang} -g -fsanitize=address,undefined -Wall -o "$out/turn" decoder_ten_check.c -lpthread
 "$out/turn"
-${CC:-clang} -g -fsanitize=address,undefined -Wall -o "$out/steady" decoder_steady_check.c
-"$out/steady"
+${CC:-clang} -g -fsanitize=address,undefined -Wall -o "$out/same" decoder_same_check.c
+"$out/same"
 python3 - "$out" <<'P'
 import sys
 for name, wide, high, head in (("big", 3840, 2160, b""), ("small", 1280, 736, b""), ("ten", 1280, 736, b"\0\0\0\1\x42\1\1\x02\x20\xff\xff\xff")):
