@@ -10,6 +10,7 @@ layout(constant_id = 1) const float OUTER = 1.514040;
 layout(constant_id = 2) const float UP = 1.062270;
 layout(constant_id = 3) const float DOWN = 1.570910;
 layout(constant_id = 4) const float SWAPPED = 0.0;
+layout(constant_id = 5) const float CURVED = 1.0;
 
 const vec2 PANEL = vec2(2064.0, 2208.0);
 const float FOCAL = 0.0301937 / (0.0430344 / 2064.0), SHIFT = 147.0, SIN21 = 0.35836795, COS21 = 0.93358043, FAR = 3.2;
@@ -41,7 +42,7 @@ void main()
 	vec2 size = vec2(textureSize(sampler2D(screens, smooth_sampler), 0));
 	vec2 edge = vec2(1.0, 0.5) / size;
 	vec3 c = textureLod(sampler2D(screens, smooth_sampler), vec2((clamp(panel.x, edge.x, 1.0 - edge.x) + half_of) * 0.5, clamp(panel.y, edge.y, 1.0 - edge.y)), 0.0).rgb;
-	c = mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), greaterThan(c, vec3(0.04045)));
+	if (CURVED > 0.5) c = mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), greaterThan(c, vec3(0.04045)));
 	bool inside = all(greaterThanEqual(eye, vec2(0.0))) && all(lessThanEqual(eye, vec2(1.0))) && all(greaterThanEqual(panel, vec2(0.0))) && all(lessThanEqual(panel, vec2(1.0)));
 	colour = vec4(inside ? c : vec3(0.0), 1.0);
 }

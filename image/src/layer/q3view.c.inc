@@ -3,7 +3,7 @@
 #define V_IMAGES 8
 #define V_UNLIT 0xfcd1d946u
 
-struct v_entry { uint64_t key; uint64_t v; uint32_t n[4]; };
+struct v_entry { uint64_t key; uint64_t v, lit; uint32_t n[4]; };
 enum { V_IMAGE, V_VIEW, V_FRAME, V_SHADER, V_PIPE, V_SET, V_KINDS };
 static struct v_entry v_tab[V_KINDS][V_TAB];
 static struct v_cb { VkCommandBuffer cb; uint64_t target, pipe, set; } v_cbs[16];
@@ -66,9 +66,10 @@ static VkPipeline v_swap(VkCommandBuffer cb, uint32_t points, int indexed)
 	struct v_cb *c = v_cb_of(cb);
 	struct v_entry *to = v_picture(c->target), *p = v_find(V_PIPE, c->pipe, 0), *s = v_find(V_SET, c->set, 0), *from = s ? v_picture(s->v) : 0;
 	int size = to && to->n[2] == 1 && ((to->n[0] == 1920 && to->n[1] == 1080) || (to->n[0] == 960 && to->n[1] == 540));
-	if (size && from && from->n[0] == DW && from->n[1] == DH) {
-		if (p) ours = (VkPipeline)p->v;
-	} else if (size && !from && indexed && p) ours = (VkPipeline)p->v;
+	if (size && p && (from ? from->n[0] == DW && from->n[1] == DH : indexed)) {
+		struct v_entry *seen = from ? v_find(V_VIEW, s->v, 0) : 0;
+		ours = (VkPipeline)(seen && fmt_is_srgb(seen->n[0]) ? p->lit : p->v);
+	}
 	if (size && v_told < 12) {
 		v_told++;
 		qlog("screenshots: %s, %u points%s into %ux%u f%u as f%u from %ux%u f%u as f%u, shaders %08x %08x", ours ? "drawn straight" : "left alone", points, indexed ? " by number" : "", to->n[0], to->n[1], to->n[3], v_find(V_VIEW, c->target, 1)->n[0],
@@ -77,13 +78,13 @@ static VkPipeline v_swap(VkCommandBuffer cb, uint32_t points, int indexed)
 	pthread_mutex_unlock(&v_lock);
 	return ours;
 }
-static void v_ours(VkDevice dv, VkPipelineCache pc, const VkGraphicsPipelineCreateInfo *ci, const VkAllocationCallbacks *a, struct v_entry *e)
+static void v_ours(VkDevice dv, VkPipelineCache pc, const VkGraphicsPipelineCreateInfo *ci, const VkAllocationCallbacks *a, uint64_t *to, float curved)
 {
-	static const VkSpecializationMapEntry map[5] = { { 0, 0, 4 }, { 1, 4, 4 }, { 2, 8, 4 }, { 3, 12, 4 }, { 4, 16, 4 } };
+	static const VkSpecializationMapEntry map[6] = { { 0, 0, 4 }, { 1, 4, 4 }, { 2, 8, 4 }, { 3, 12, 4 }, { 4, 16, 4 }, { 5, 20, 4 } };
 	float k = envi("Q2VR_FOV", 110) / 100.0f;
 	k = k < 1.0f ? 1.0f : k > 1.3f ? 1.3f : k;
-	float view[5] = { 0.8391f * k, 1.3764f * k, 0.9657f * k, 1.4281f * k, envi("Q2VR_EYESWAP", 0) ? 1.0f : 0.0f };
-	VkSpecializationInfo values = { 5, map, sizeof view, view };
+	float view[6] = { 0.8391f * k, 1.3764f * k, 0.9657f * k, 1.4281f * k, envi("Q2VR_EYESWAP", 0) ? 1.0f : 0.0f, curved };
+	VkSpecializationInfo values = { 6, map, sizeof view, view };
 	VkPipelineShaderStageCreateInfo stages[4];
 	VkGraphicsPipelineCreateInfo own = *ci;
 	VkPipeline made = 0;
@@ -102,7 +103,7 @@ static void v_ours(VkDevice dv, VkPipelineCache pc, const VkGraphicsPipelineCrea
 	own.pStages = stages; own.flags &= ~(VkPipelineCreateFlags)VK_PIPELINE_CREATE_DERIVATIVE_BIT; own.basePipelineHandle = 0; own.basePipelineIndex = -1;
 	VkResult r = vn_CreateGraphicsPipelines(dv, pc, 1, &own, a, &made);
 	if (r) { if (made) vn_DestroyPipeline(dv, made, a); qlog("screenshots: the drawing step was refused (%d)", (int)r); return; }
-	e->v = (uint64_t)made;
+	*to = (uint64_t)made;
 	v_made++;
 }
 
@@ -163,25 +164,26 @@ static VKAPI_ATTR VkResult VKAPI_CALL v_CreateGraphicsPipelines(VkDevice dv, VkP
 	pthread_mutex_lock(&v_lock);
 	for (uint32_t i = 0; i < n; i++) {
 		struct v_entry *e = v_find(V_PIPE, (uint64_t)p[i], 1);
-		e->v = 0;
+		e->v = e->lit = 0;
 		for (uint32_t s = 0; s < ci[i].stageCount; s++) {
 			struct v_entry *m = v_find(V_SHADER, (uint64_t)ci[i].pStages[s].module, 0);
 			if (ci[i].pStages[s].stage == VK_SHADER_STAGE_VERTEX_BIT) e->n[0] = m ? m->n[0] : 1;
 			if (ci[i].pStages[s].stage == VK_SHADER_STAGE_FRAGMENT_BIT) e->n[1] = m ? m->n[0] : 1;
 		}
-		if (e->n[1] == V_UNLIT) v_ours(dv, pc, &ci[i], a, e);
+		if (e->n[1] == V_UNLIT) { v_ours(dv, pc, &ci[i], a, &e->v, 1.0f); v_ours(dv, pc, &ci[i], a, &e->lit, 0.0f); }
 	}
 	pthread_mutex_unlock(&v_lock);
 	return r;
 }
 static VKAPI_ATTR void VKAPI_CALL v_DestroyPipeline(VkDevice dv, VkPipeline p, const VkAllocationCallbacks *a)
 {
-	VkPipeline ours = 0;
+	VkPipeline ours = 0, lit = 0;
 	pthread_mutex_lock(&v_lock);
 	struct v_entry *e = p ? v_find(V_PIPE, (uint64_t)p, 0) : 0;
-	if (e) { ours = (VkPipeline)e->v; e->v = 0; e->n[0] = e->n[1] = 0; }
+	if (e) { ours = (VkPipeline)e->v; lit = (VkPipeline)e->lit; e->v = e->lit = 0; e->n[0] = e->n[1] = 0; }
 	pthread_mutex_unlock(&v_lock);
 	if (ours) vn_DestroyPipeline(dv, ours, a);
+	if (lit) vn_DestroyPipeline(dv, lit, a);
 	vn_DestroyPipeline(dv, p, a);
 }
 static VKAPI_ATTR void VKAPI_CALL v_DestroyDevice(VkDevice dv, const VkAllocationCallbacks *a)
@@ -190,7 +192,11 @@ static VKAPI_ATTR void VKAPI_CALL v_DestroyDevice(VkDevice dv, const VkAllocatio
 	if (dv && dv == v_device) {
 		struct dev *d = dev_of(dv);
 		PFN_vkDestroyShaderModule gone = d ? (PFN_vkDestroyShaderModule)d->gdpa(dv, "vkDestroyShaderModule") : 0;
-		for (int i = 0; i < V_TAB; i++) if (v_tab[V_PIPE][i].v) { vn_DestroyPipeline(dv, (VkPipeline)v_tab[V_PIPE][i].v, 0); v_tab[V_PIPE][i].v = 0; }
+		for (int i = 0; i < V_TAB; i++) {
+			if (v_tab[V_PIPE][i].v) vn_DestroyPipeline(dv, (VkPipeline)v_tab[V_PIPE][i].v, 0);
+			if (v_tab[V_PIPE][i].lit) vn_DestroyPipeline(dv, (VkPipeline)v_tab[V_PIPE][i].lit, 0);
+			v_tab[V_PIPE][i].v = v_tab[V_PIPE][i].lit = 0;
+		}
 		if (gone) gone(dv, v_module, 0);
 		v_module = 0; v_device = 0;
 		memset(v_tab, 0, sizeof v_tab);

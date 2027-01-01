@@ -32,7 +32,7 @@ jobs:
       - name: Tools
         run: |
           sudo apt-get update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu libc6-dev-arm64-cross clang lld glslang-tools libegl1 libegl-mesa0 libgl1-mesa-dri
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu libc6-dev-arm64-cross clang lld glslang-tools libegl1 libegl-mesa0 libgl1-mesa-dri python3-numpy
           git clone --depth 1 --branch v1.4.335 https://github.com/KhronosGroup/Vulkan-Headers.git /tmp/vkh
       - name: The program for the disk on the PC
         run: aarch64-linux-gnu-gcc -D_GNU_SOURCE -O2 -static -pthread -s -Wl,--build-id=none -o quest3/prebuilt/q3nbd quest3s/q3nbd.c
@@ -145,6 +145,7 @@ jobs:
             grep -qa q2rgb quest3/prebuilt/stream-$1.spv
           done
           python3 -B quest3/test_stream_shader.py
+          python3 -B quest3/test_view_shader.py
           python3 -B quest3/test_stream.py
       - name: Put them into the repository
         run: |

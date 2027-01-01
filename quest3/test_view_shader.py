@@ -59,9 +59,10 @@ class View(unittest.TestCase):
             ("AttachShader", None, (u, u)), ("LinkProgram", None, (u,)), ("GetProgramiv", None, (u, u, p)), ("UseProgram", None, (u,)), ("GenTextures", None, (i, p)),
             ("BindTexture", None, (u, u)), ("TexImage2D", None, (u, i, i, i, i, i, u, u, p)), ("TexParameteri", None, (u, u, i)), ("GenVertexArrays", None, (i, p)),
             ("BindVertexArray", None, (u,)), ("GenFramebuffers", None, (i, p)), ("BindFramebuffer", None, (u, u)), ("FramebufferTexture2D", None, (u, u, u, u, i)),
-            ("Viewport", None, (i, i, i, i)), ("DrawArrays", None, (u, i, i)), ("ReadPixels", None, (i, i, i, i, u, u, p)), ("ActiveTexture", None, (u,)), ("GetError", u, ()))}
+            ("Viewport", None, (i, i, i, i)), ("DrawArrays", None, (u, i, i)), ("ReadPixels", None, (i, i, i, i, u, u, p)), ("ActiveTexture", None, (u,)), ("GetError", u, ()),
+            ("GetUniformLocation", i, (u, p)), ("Uniform1f", None, (i, C.c_float)))}
         front = "#version 450\nlayout(location = 0) out vec2 place;\nvoid main() { vec2 q = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0; place = q; gl_Position = vec4(q * 2.0 - 1.0, 0.0, 1.0); }\n"
-        back = re.sub(r"layout\(constant_id = \d\) ", "", SHADER.read_text())
+        back = re.sub(r"layout\(constant_id = \d\) ", "", SHADER.read_text()).replace("const float CURVED = 1.0;", "uniform float CURVED;")
         back = back.replace("layout(set = 0, binding = 9) uniform texture2D screens;", "layout(binding = 9) uniform sampler2D screens;")
         back = back.replace("layout(set = 0, binding = 25) uniform sampler smooth_sampler;\n", "").replace("sampler2D(screens, smooth_sampler)", "screens")
         program, good = gl["CreateProgram"](), C.c_int()
@@ -77,12 +78,14 @@ class View(unittest.TestCase):
         gl["GetProgramiv"](program, 0x8B82, C.byref(good))
         assert good.value
         gl["UseProgram"](program)
+        cls.curved = gl["GetUniformLocation"](program, C.c_char_p(b"CURVED"))
 
-    def draw(self, screens):
+    def draw(self, screens, bright=False):
         gl, names = self.gl, (C.c_uint * 4)()
+        gl["Uniform1f"](self.curved, 0.0 if bright else 1.0)
         gl["ActiveTexture"](0x84C0 + 9)
         gl["GenTextures"](2, names)
-        for name, wide, high, inner, kind, data in ((names[0], W, H, 0x8058, 0x1401, screens.tobytes()), (names[1], *OUT, 0x8814, 0x1406, None)):
+        for name, wide, high, inner, kind, data in ((names[0], W, H, 0x8C43 if bright else 0x8058, 0x1401, screens.tobytes()), (names[1], *OUT, 0x8814, 0x1406, None)):
             gl["BindTexture"](0x0DE1, name)
             gl["TexImage2D"](0x0DE1, 0, inner, wide, high, 0, 0x1908, kind, data)
             for key in (0x2800, 0x2801):
@@ -122,6 +125,14 @@ class View(unittest.TestCase):
             shown += lit.sum()
         self.assertGreater(shown / px.size, 0.8)
         self.assertEqual(result[..., 3].min(), 1)
+
+    def test_both_kinds_of_picture_give_the_same_colours(self):
+        screens = np.zeros((H, W, 4), np.uint8)
+        screens[..., :3] = (14, 120, 200)
+        for bright in (False, True):
+            with self.subTest(bright=bright):
+                middle = self.draw(screens, bright)[OUT[1] // 2, OUT[0] // 4, :3]
+                self.assertLess(abs(middle - linear(np.array((14, 120, 200)) / 255)).max(), 0.005)
 
     def test_the_numbers_are_the_drivers(self):
         text = SHADER.read_text()
