@@ -2561,14 +2561,14 @@ static void hand_present(void)
 {
 	static uint64_t told;
 	uint64_t now = now_ns(), self = getpid();
-	char text[4][480];
+	char text[HAND_LINES][560];
 	int lines = 0;
 	if (!g_semthr) return;
 	pthread_mutex_lock(&g_semlock);
 	for (int i = 0; i < g_semhi && i < HAND_SLOTS; i++) if (ssems[i].ctr && !ssems[i].gone) hand_seen(i, ssems[i].ctr, ssems[i].wval, self, now);
 	if (now - told >= 10000000000ull) {
 		told = now;
-		for (int i = 0; i < HAND_SLOTS && lines < 4; i++) lines += hand_line(&hand_overs[i], text[lines], sizeof text[0]) > 0;
+		lines = hand_lines(text);
 	}
 	pthread_mutex_unlock(&g_semlock);
 	for (int i = 0; i < lines; i++) qlog("hand-over: %s", text[i]);
@@ -2666,6 +2666,7 @@ static void sem_queue(VkSemaphore sem, uint64_t v)   // g_semlock held
 	if (!e || g_semqn == SEMQ || !(e->d->WaitSemaphores || e->d->WaitSemaphoresKHR)) return;
 	// three: the pictures of one queue finish in order, another queue's may come first
 	while (g_semwaiters < 3) { qthread t; if (pthread_create(&t, 0, sem_waiter, 0)) break; pthread_detach(t); g_semwaiters++; }
+	hand_sent(e->ctr, now_ns());
 	g_semq[g_semqn].sem = sem; g_semq[g_semqn++].v = v; pthread_cond_broadcast(&g_semcv);
 }
 static void note_signals1(uint32_t n, const VkSubmitInfo *s)
