@@ -205,7 +205,7 @@ playing() {
   used=$(((now - ${pages:-$now}) / (SECONDS - ${pages_at:-0} + 1)))
   pages=$now
   pages_at=$SECONDS
-  [ "$used" -gt 90 ] && [ "${pages_told:-0}" -lt 20 ] || return
+  [ "$used" -gt 90 ] && [ "${pages_told:-0}" -lt 60 ] || return
   pages_told=$((${pages_told:-0} + 1))
   say "== Steam's pages use $used % of a core, $(grep -E 'MemAvailable|SwapFree' /proc/meminfo | xargs)"
   say "| cores at $(for core in /sys/devices/system/cpu/cpu[0-9]*/cpufreq; do echo "$(($(cat $core/scaling_cur_freq) / 1000))/$(($(cat $core/scaling_max_freq) / 1000))"; done 2>/dev/null | xargs) MHz; the player: $(for task in $(grep -l -x Media /proc/[0-9]*/task/[0-9]*/comm 2>/dev/null); do echo "cores $(grep Cpus_allowed_list ${task%comm}status | cut -f 2), nice $(cut -d' ' -f 19 ${task%comm}stat);"; done 2>/dev/null | sort | uniq -c | head -n 4 | xargs)"

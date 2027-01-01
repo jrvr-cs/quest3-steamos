@@ -84,6 +84,61 @@ def colours(header):
     return told
 
 
+def boxes(data, start=0, end=None):
+    end = len(data) if end is None else end
+    while start + 8 <= end:
+        size, kind, head = int.from_bytes(data[start:start + 4], "big"), data[start + 4:start + 8], 8
+        if size == 1:
+            size, head = int.from_bytes(data[start + 8:start + 16], "big"), 16
+        if size < head or start + size > end:
+            return
+        yield kind, start + head, start + size
+        start += size
+
+
+def inside(data, *path):
+    places = [(0, len(data))]
+    for name in path:
+        places = [(a, b) for start, end in places for kind, a, b in boxes(data, start, end) if kind == name]
+    return places
+
+
+def number(data, at, size=4):
+    return int.from_bytes(data[at:at + size], "big")
+
+
+def lengths(data):
+    found = []
+    for start, end in inside(data, b"moof", b"traf"):
+        usual = 0
+        for kind, at, _ in boxes(data, start, end):
+            flags = number(data, at) & 0xFFFFFF
+            if kind == b"tfhd":
+                usual = number(data, at + 8 + 8 * (flags & 1) + 2 * (flags & 2)) if flags & 8 else 0
+            elif kind == b"trun":
+                count = number(data, at + 4)
+                place = at + 8 + 4 * (flags & 1) + (flags & 4)
+                step = 4 * sum(1 for bit in (0x100, 0x200, 0x400, 0x800) if flags & bit)
+                found += [number(data, place + step * n) if flags & 0x100 else usual for n in range(count)]
+    return found
+
+
+def steadiness(folder, start):
+    place = inside(start, b"moov", b"trak", b"mdia", b"mdhd")
+    if not place:
+        return "not told"
+    at = place[0][0]
+    scale = number(start, at + (20 if start[at] else 12))
+    times = []
+    for file in sorted(folder.glob("chunk-stream0-*.m4s"))[:40]:
+        with open(file, "rb") as piece:
+            times += lengths(piece.read(262144))
+    if not scale or not times:
+        return "not told"
+    times = [1000 * time / scale for time in times]
+    return f"{len(times)} in {sum(times) / 1000:.1f} s, each {min(times):.0f} to {max(times):.0f} ms, {sum(time > 25 for time in times)} longer than 25 ms, {sum(time < 10 for time in times)} shorter than 10 ms"
+
+
 def pieces(folder):
     told = []
     for kind, name in (("picture", "0"), ("sound", "1")):
@@ -105,7 +160,9 @@ def main(root):
             print("recording: " + facts(file.read_text(errors="replace")))
             print("recording: " + pieces(file.parent))
             for start in sorted(file.parent.glob("init-stream0*"))[:1]:
-                print("recording: colours " + colours(start.read_bytes()[:65536]))
+                header = start.read_bytes()[:65536]
+                print("recording: colours " + colours(header))
+                print("recording: pictures " + steadiness(file.parent, header))
         except OSError as error:
             print(f"recording: {error.strerror}")
         except ValueError:

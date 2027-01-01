@@ -58,6 +58,24 @@ class Clips(unittest.TestCase):
         for private in ("123456789", "Secret", "fg_480"):
             self.assertNotIn(private, said)
 
+    def test_the_length_of_each_picture(self):
+        def box(kind, data):
+            return (len(data) + 8).to_bytes(4, "big") + kind + data
+
+        def words(*numbers):
+            return b"".join(n.to_bytes(4, "big") for n in numbers)
+
+        start = box(b"ftyp", b"iso5") + box(b"moov", box(b"mvhd", bytes(20)) + box(b"trak", box(b"mdia", box(b"mdhd", words(0, 0, 0, 60000, 0)))))
+        own = box(b"moof", box(b"mfhd", bytes(8)) + box(b"traf", box(b"tfhd", words(0x020038, 1, 1000, 5, 0)) + box(b"trun", words(0x000305, 3, 99, 7, 1000, 4, 3000, 4, 200, 4)))) + box(b"mdat", bytes(50))
+        usual = box(b"moof", box(b"traf", box(b"tfhd", words(0x020038, 1, 1000, 5, 0)) + box(b"trun", words(0x000201, 2, 99, 4, 4)))) + words(9999) + b"mdat"
+        self.assertEqual(clips.lengths(own), [1000, 3000, 200])
+        with tempfile.TemporaryDirectory() as root:
+            folder = pathlib.Path(root)
+            (folder / "chunk-stream0-00001.m4s").write_bytes(own)
+            (folder / "chunk-stream0-00002.m4s").write_bytes(usual)
+            self.assertEqual(clips.steadiness(folder, start), "5 in 0.1 s, each 3 to 50 ms, 1 longer than 25 ms, 1 shorter than 10 ms")
+            self.assertEqual(clips.steadiness(folder, b"nothing"), "not told")
+
     def test_it_is_called_where_it_is_installed(self):
         self.assertIn("cp /etc/quest3-clips $NR/opt/quest3/quest3-clips", (HERE / "steamos-root").read_text(encoding="utf-8"))
         self.assertIn("python3 /opt/quest3/quest3-clips", (HERE / "steamos-status").read_text(encoding="utf-8"))
