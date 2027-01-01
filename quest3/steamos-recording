@@ -1,0 +1,83 @@
+#!/usr/bin/python3
+import os
+import pathlib
+import re
+import sys
+
+WANTED = (("GameRecording", "VideoMaxHeight", "1080"), ("GameStream", "EnableVideoH265", "0"))
+PAIR = re.compile(r'^\s*"((?:[^"\\]|\\.)*)"(?:\s+"((?:[^"\\]|\\.)*)")?\s*$')
+
+
+def sections(lines):
+    path, last, found = [], "", {}
+    for number, line in enumerate(lines):
+        word = line.strip()
+        if word == "{":
+            path.append(last.lower())
+            found[tuple(path)] = [number, None, {}]
+        elif word == "}":
+            if not path:
+                return None
+            found[tuple(path)][1] = number
+            path.pop()
+        elif pair := PAIR.match(line):
+            if pair[2] is None:
+                last = pair[1]
+            elif path:
+                found[tuple(path)][2][pair[1].lower()] = pair[2]
+        elif word:
+            return None
+    return None if path else found
+
+
+def fitted(text):
+    lines = text.split("\n")
+    found = sections(lines)
+    top = "userlocalconfigstore"
+    if not found or (top,) not in found or (top, "gamerecording") not in found:
+        return text, "not as expected, left alone"
+    told = []
+    for section, name, value in WANTED:
+        here = sections(lines)
+        place = here.get((top, section.lower()))
+        kept = place[2].get(name.lower()) if place else None
+        if kept is not None:
+            told.append(f"{name} {kept if kept.isdigit() else 'set'}")
+            continue
+        entry = f'\t\t"{name}"\t\t"{value}"'
+        if place:
+            lines.insert(place[1], entry)
+        else:
+            lines[here[(top,)][1]:here[(top,)][1]] = [f'\t"{section}"', "\t{", entry, "\t}"]
+        told.append(f"{name} {value} now")
+    new = "\n".join(lines)
+    return (new, ", ".join(told)) if sections(lines) else (text, "could not be changed safely, left alone")
+
+
+def main(root):
+    files = sorted(pathlib.Path(root).glob("[0-9]*/config/localconfig.vdf"))
+    if not files:
+        print("Steam has no settings yet")
+    for file in files:
+        try:
+            data = file.read_bytes()
+            new, told = fitted(data.decode("utf-8", "surrogateescape"))
+            out = new.encode("utf-8", "surrogateescape")
+            if out != data:
+                state = file.stat()
+                fresh = file.with_name("localconfig.quest3")
+                with open(fresh, "wb") as target:
+                    target.write(out)
+                    target.flush()
+                    os.fsync(target.fileno())
+                os.chmod(fresh, state.st_mode & 0o777)
+                if hasattr(os, "chown"):
+                    os.chown(fresh, state.st_uid, state.st_gid)
+                os.replace(fresh, file)
+            print("recordings: " + told)
+        except OSError as error:
+            print(f"recordings: {error.strerror}")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1])

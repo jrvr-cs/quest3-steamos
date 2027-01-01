@@ -55,5 +55,6 @@ if [ ! -e $own/caches.1 ]; then
   touch $own/caches.1
   say "Steam's graphics caches are empty, it makes new ones"
 fi
+pgrep -x steam > /dev/null || say "$(timeout 20 python3 /opt/quest3/quest3-recording "$(echo /home/steamos/.local/share/Steam/user*/)" 2>&1 | tail -n 3 | xargs -d "\n")"
 say "starting Steam"
 systemd-run --unit quest3-steam --remain-after-exit -E HOME=/root -E XDG_RUNTIME_DIR=/run -E DISPLAY=:0 -E LANG=C.UTF-8 /usr/bin/q3ssteam start

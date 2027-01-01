@@ -134,7 +134,7 @@ def desktop(mesa):
     for name, (data, mode) in files.items():
         if b"\0" not in data:
             files[name] = data.replace(b"Quest 3S", b"Quest 3").replace(b"hostname quest3s", b"hostname quest3"), mode
-    files |= {"etc/quest3": (b"eureka\n", 0o100644), "etc/quest3-status": (text("steamos-status"), 0o100755), "etc/quest3-clips": (text("steamos-clips"), 0o100755), "etc/quest3-settings": (text("steamos-settings"), 0o100755), "etc/steamos-start": (text("steamos-start"), 0o100644),
+    files |= {"etc/quest3": (b"eureka\n", 0o100644), "etc/quest3-status": (text("steamos-status"), 0o100755), "etc/quest3-clips": (text("steamos-clips"), 0o100755), "etc/quest3-recording": (text("steamos-recording"), 0o100755), "etc/quest3-settings": (text("steamos-settings"), 0o100755), "etc/steamos-start": (text("steamos-start"), 0o100644),
               "etc/quest3-wifi": (text("steamos-wifi"), 0o100755), "etc/quest3-wifi-choose": (text("steamos-wifi-choose"), 0o100755),
               "etc/quest3-vr": (text("steamos-vr"), 0o100755), "etc/quest3-tracking": (text("steamos-tracking"), 0o100755), "etc/quest3-receive": (text("steamos-receive"), 0o100755),
               "etc/quest3-tracking-load": (text("steamos-tracking-load"), 0o100755), "etc/quest3-off": (text("steamos-off"), 0o100755), "etc/quest3-motion": (text("steamos-motion"), 0o100755), "etc/quest3-sound": (text("steamos-sound"), 0o100755),
