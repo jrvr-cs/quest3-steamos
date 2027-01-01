@@ -14,7 +14,7 @@ encode() {
 decode() { as_user LD_PRELOAD=$here/decoder.so $here/decoder-check hevc "$@"; }
 ten_bits() {
   [ -f $here/ten.h265 ] || { say "the 10-bit test video is not in this start image"; return 1; }
-  say "a video with 10 bits, turned into 8 bits by the chip"
+  say "a video with 10 bits, turned into 8 bits for SteamVR"
   decode ten $here/ten.h265 1280 736 && { say "10-bit video has the right colours"; return; }
   say "the colours of a PC's 10-bit video would be wrong, the same video with all 10 bits:"
   decode p010 $here/ten.h265 1280 736

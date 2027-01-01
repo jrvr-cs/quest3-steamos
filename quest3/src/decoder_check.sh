@@ -5,6 +5,8 @@ out=$(mktemp -d)
 ${CC:-clang} -g -fsanitize=undefined -Wall -DFAKE -o "$out/check" decoder.c decoder_check.c decoder_fake.c -lpthread
 ${CC:-clang} -g -fsanitize=address,undefined -Wall -o "$out/hand" decoder_hand_check.c
 "$out/hand"
+${CC:-clang} -g -fsanitize=address,undefined -Wall -o "$out/turn" decoder_ten_check.c -lpthread
+"$out/turn"
 python3 - "$out" <<'P'
 import sys
 for name, wide, high, head in (("big", 3840, 2160, b""), ("small", 1280, 736, b""), ("ten", 1280, 736, b"\0\0\0\1\x42\1\1\x02\x20\xff\xff\xff")):

@@ -118,7 +118,9 @@ jobs:
       - name: The bridge from Valve's streaming client to the video chip
         run: |
           sh quest3/src/decoder_check.sh
-          sudo apt-get install -y -q ffmpeg > /dev/null
+          sudo apt-get install -y -q ffmpeg qemu-user-static > /dev/null
+          aarch64-linux-gnu-gcc -O2 -Wall -static -o /tmp/ten-check quest3/src/decoder_ten_check.c -lpthread
+          qemu-aarch64-static /tmp/ten-check
           python3 -B quest3/src/ten.py | ffmpeg -v error -f rawvideo -pix_fmt yuv420p10le -s 1280x736 -r 60 -i - -c:v libx265 -preset fast -crf 8 -pix_fmt yuv420p10le -x265-params bframes=0:keyint=60:info=0:log-level=error -f hevc -y quest3/prebuilt/ten.h265
           ffmpeg -v error -i quest3/prebuilt/ten.h265 -f rawvideo -pix_fmt yuv420p10le - | python3 -B quest3/src/ten.py check
           flags="-O2 -Wall -s -mno-outline-atomics -Wl,--build-id=none"

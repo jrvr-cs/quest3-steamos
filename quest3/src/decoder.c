@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
@@ -49,8 +50,13 @@ static int raw_poll(struct pollfd *p, int wait) { return poll(p, 1, wait); }
 #endif
 
 struct memory { int fd, queued; char *at; size_t size; };
+struct pair { int from, to; char *in, *out; size_t in_size, out_size; ino_t who; };
 struct decoder {
 	int fd, heap;
+	struct pair pair[ROOM];
+	size_t ten_size, eight_size;
+	double spent, longest;
+	unsigned turned;
 	struct memory memory[ROOM];
 	uint32_t count, size;
 	struct v4l2_control kept[16];
@@ -90,6 +96,7 @@ static int hand_set(void **entry, void *value)
 }
 
 #include "decoder_hand.h"
+#include "decoder_ten.h"
 
 static struct decoder *find(int fd)
 {
@@ -116,6 +123,73 @@ static void give_back(struct decoder *d)
 	}
 	memset(d->memory, 0, sizeof(d->memory));
 	d->count = 0;
+}
+
+static void part(struct decoder *d)
+{
+	for (int i = 0; i < ROOM; i++) {
+		struct pair *p = &d->pair[i];
+		if (p->in) {
+			munmap(p->in, p->in_size);
+			raw_close(p->from);
+		}
+		if (p->out) munmap(p->out, p->out_size);
+	}
+	memset(d->pair, 0, sizeof(d->pair));
+}
+
+static int join(struct decoder *d, struct pair *p, int to)
+{
+	struct stat now;
+	if (fstat(to, &now)) return -1;
+	if (p->out && (p->who != now.st_ino || p->out_size != d->eight_size)) {
+		munmap(p->out, p->out_size);
+		p->out = NULL;
+	}
+	if (!p->in) {
+		struct dma_heap_allocation_data a = { .len = d->ten_size, .fd_flags = O_RDWR | O_CLOEXEC };
+		if (raw_ioctl(d->heap, DMA_HEAP_IOCTL_ALLOC, &a)) return -1;
+		void *at = raw_mmap(NULL, a.len, PROT_READ, MAP_SHARED, a.fd, 0);
+		if (at == MAP_FAILED) {
+			raw_close(a.fd);
+			return -1;
+		}
+		p->in = at, p->in_size = a.len, p->from = a.fd;
+	}
+	if (!p->out) {
+		void *at = raw_mmap(NULL, d->eight_size, PROT_READ | PROT_WRITE, MAP_SHARED, to, 0);
+		if (at == MAP_FAILED) return -1;
+		p->out = at, p->out_size = d->eight_size, p->who = now.st_ino;
+	}
+	p->to = to;
+	return 0;
+}
+
+static double moment(void)
+{
+	struct timespec now;
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	return now.tv_sec * 1e3 + now.tv_nsec / 1e6;
+}
+
+static void turn(struct decoder *d, struct pair *p)
+{
+	double before = moment();
+	struct dma_buf_sync read = { .flags = DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ }, write = { .flags = DMA_BUF_SYNC_START | DMA_BUF_SYNC_WRITE };
+	raw_ioctl(p->from, DMA_BUF_IOCTL_SYNC, &read);
+	raw_ioctl(p->to, DMA_BUF_IOCTL_SYNC, &write);
+	ten_to_eight(p->in, p->out, d->eight_size);
+	read.flags = DMA_BUF_SYNC_END | DMA_BUF_SYNC_READ;
+	write.flags = DMA_BUF_SYNC_END | DMA_BUF_SYNC_WRITE;
+	raw_ioctl(p->to, DMA_BUF_IOCTL_SYNC, &write);
+	raw_ioctl(p->from, DMA_BUF_IOCTL_SYNC, &read);
+	double took = moment() - before;
+	d->spent += took;
+	if (took > d->longest) d->longest = took;
+	if (++d->turned != 30 && d->turned % 720) return;
+	unsigned count = d->turned == 30 || d->turned == 720 ? d->turned == 30 ? 30 : 690 : 720;
+	say("10 bits turned into 8: %.1f ms each, %.1f ms at most, %zu bytes", d->spent / count, d->longest, d->eight_size);
+	d->spent = d->longest = 0;
 }
 
 static int start(int flags)
@@ -181,7 +255,7 @@ static int get_format(struct decoder *d, struct v4l2_format *f)
 	if (f->type != PICTURES) return 0;
 	stream_size(d, f);
 	if (p->pixelformat == CHIP_PACKED) p->pixelformat = V4L2_PIX_FMT_NV12;
-	if (p->pixelformat == PACKED_10) p->pixelformat = PLAIN_10;
+	if (p->pixelformat == PACKED_10 || p->pixelformat == PLAIN_10) p->pixelformat = d->ten ? V4L2_PIX_FMT_NV12 : PLAIN_10;
 	return 0;
 }
 
@@ -197,7 +271,7 @@ static int set_format(struct decoder *d, unsigned long number, struct v4l2_forma
 	struct v4l2_pix_format_mplane *p = &f->fmt.pix_mp;
 	uint32_t wanted = p->pixelformat, width = p->width, height = p->height;
 	int plain = f->type == PICTURES && wanted == PACKED && d->ten;
-	uint32_t chip = plain ? V4L2_PIX_FMT_NV12 : f->type == PICTURES && wanted == PACKED ? CHIP_PACKED : wanted;
+	uint32_t chip = plain ? PLAIN_10 : f->type == PICTURES && wanted == PACKED ? CHIP_PACKED : wanted;
 	p->pixelformat = chip;
 	p->num_planes = 1;
 	if (raw_ioctl(d->fd, number, f)) {
@@ -215,9 +289,23 @@ static int set_format(struct decoder *d, unsigned long number, struct v4l2_forma
 	}
 	p->pixelformat = wanted;
 	if (f->type == PICTURES) {
+		uint32_t line = p->plane_fmt[0].bytesperline / 2, rows = (p->height + 31) & ~31u;
+		size_t whole = (size_t)p->plane_fmt[0].sizeimage;
+		if (plain) {
+			p->plane_fmt[0].bytesperline = line;
+			p->plane_fmt[0].sizeimage = line * rows * 3 / 2;
+			if (whole < (size_t)line * rows * 3) {
+				say("pictures with 10 bits are smaller than expected: %zu bytes", whole);
+				errno = EINVAL;
+				return -1;
+			}
+		}
 		if (number == VIDIOC_S_FMT) {
-			hand_plain(plain ? p->plane_fmt[0].bytesperline : 0, p->plane_fmt[0].bytesperline * ((p->height + 31) & ~31u));
-			if (plain) say("the video has 10 bits, the chip turns it into plain 8-bit pictures");
+			part(d);
+			d->ten_size = plain ? (whole + 4095) & ~(size_t)4095 : 0;
+			d->eight_size = plain ? p->plane_fmt[0].sizeimage : 0;
+			hand_plain(plain ? line : 0, line * rows);
+			if (plain) say("the video has 10 bits, each picture is turned into 8 bits here");
 		}
 		stream_size(d, f);
 		return 0;
@@ -274,6 +362,7 @@ static int request(struct decoder *d, struct v4l2_requestbuffers *r)
 		q.count = d->count;
 	}
 	if (r->count) say("%u buffers for %s, wanted %u", q.count, packets ? "packets" : "pictures", r->count);
+	if (!packets) part(d);
 	r->count = q.count;
 	return 0;
 }
@@ -336,7 +425,24 @@ static int take(struct decoder *d, struct v4l2_buffer *b)
 
 static int queue_picture(struct decoder *d, struct v4l2_buffer *b)
 {
-	int answer = raw_ioctl(d->fd, VIDIOC_QBUF, b);
+	struct v4l2_plane p = { 0 };
+	struct v4l2_buffer q = *b;
+	if (d->ten_size) {
+		if (b->index >= ROOM || !b->m.planes || !b->length || b->m.planes[0].length < d->eight_size) {
+			errno = EINVAL;
+			return -1;
+		}
+		if (join(d, &d->pair[b->index], b->m.planes[0].m.fd)) {
+			int why = errno;
+			say("no memory to turn picture buffer %u into 8 bits: %s", b->index, strerror(why));
+			errno = why;
+			return -1;
+		}
+		p = (struct v4l2_plane){ .length = d->pair[b->index].in_size, .m.fd = d->pair[b->index].from };
+		q.m.planes = &p;
+		q.length = 1;
+	}
+	int answer = raw_ioctl(d->fd, VIDIOC_QBUF, d->ten_size ? &q : b);
 	if (!answer) return 0;
 	int why = errno;
 	struct v4l2_format f = { .type = PICTURES };
@@ -350,6 +456,16 @@ static int queue_picture(struct decoder *d, struct v4l2_buffer *b)
 static int take_picture(struct decoder *d, struct v4l2_buffer *b)
 {
 	if (raw_ioctl(d->fd, VIDIOC_DQBUF, b)) return -1;
+	struct pair *pair = d->ten_size && b->index < ROOM ? &d->pair[b->index] : NULL;
+	if (pair && pair->in && pair->out && b->m.planes && b->length) {
+		struct v4l2_plane *p = b->m.planes;
+		if (p->bytesused) {
+			turn(d, pair);
+			p->bytesused = d->eight_size;
+		}
+		p->length = d->eight_size;
+		p->m.fd = pair->to;
+	}
 	if (b->flags & V4L2_BUF_FLAG_LAST) d->last = 1;
 	if (b->flags & V4L2_BUF_FLAG_ERROR) {
 		if (!(d->damaged++ & 63)) say("picture %u is damaged, %u so far", d->pictures, d->damaged);
@@ -476,6 +592,7 @@ EXPORT int close(int fd)
 	say("closed after %u packets, %u pictures, %u damaged, %u sizes", d->packets, d->pictures, d->damaged, d->changes);
 	int answer = raw_close(fd);
 	give_back(d);
+	part(d);
 	raw_close(d->heap);
 	free(d);
 	return answer;

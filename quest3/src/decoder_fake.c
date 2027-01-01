@@ -73,7 +73,7 @@ static void work(void)
 		uint32_t double_ = form == V4L2_PIX_FMT_P010, line = ((wide + 127) & ~127u) << double_, rows = (high + 31) & ~31u;
 		unsigned char *p = mmap(NULL, size[1], PROT_READ | PROT_WRITE, MAP_SHARED, slot[1][o].fd, 0);
 		NEED(p != MAP_FAILED);
-		NEED(!ten || form != PACKED);
+		NEED(!ten || form == V4L2_PIX_FMT_P010);
 		for (uint32_t y = 0; y < high; y++) memset(p + (size_t)y * line, 16 + (y / 8 + n * 2) % 200, wide << double_);
 		for (uint32_t y = 0; ten && y < high / 2; y++) for (uint32_t x = 0; x < wide; x++) for (uint32_t k = 0; k <= double_; k++) p[(size_t)(rows + y) * line + (x << double_) + k] = x & 1 ? 190 - n * 2 % 120 : 60 + n * 2 % 120;
 		munmap(p, size[1]);

@@ -6,7 +6,7 @@ import subprocess
 import time
 
 FLAG, LOG = "/dev/shm/quest3-stream.on", "/tmp/quest3-stream.log"
-FAST, NICE, FIRST = range(2, 6), -8, ("RXT", "EventsThread", "vrlinkrun")
+FAST, NICE, FIRST = range(2, 6), -8, ("RXT", "EventsThread", "vrlinkrun", "V4L2Media", "quest3-pixels")
 
 
 def say(text):
