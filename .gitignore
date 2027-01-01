@@ -3,6 +3,7 @@ image/src/layer/q3steady_spv.h
 image/src/layer/q3view_spv.h
 tools/quest3_leak.c
 __pycache__/
+/.build/
 *.pyc
 *.img
 quest3/logs/
@@ -12,3 +13,5 @@ quest3/steamos/
 quest3/tracking/
 quest3/sound/
 quest3/backups/
+quest3s/logs/
+/inputs

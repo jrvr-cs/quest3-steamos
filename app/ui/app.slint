@@ -1,0 +1,271 @@
+// What the program tells the pages, and what the pages ask of it. src/gui.rs fills and answers.
+import { Part } from "widgets.slint";
+
+export enum Page {
+    none, app-update, welcome, driver, connect, choose, wrong, checks, locked,
+    backup, backing-up, backup-stopped, meta-offer, meta-updating, meta-stopped, pads, confirm, installing, stopped, done,
+    headset, update, help, dead, horizon, keep, restore, saves, operation
+}
+export enum Headset { usb, reverted, away, asleep, bootloader, horizon, other }
+export enum Stop { failed, unplugged, crashed }
+
+export struct Device { name: string, detail: string, state: string, ok: bool }
+export struct CheckLine { name: string, value: string, help: string, ok: bool, busy: bool, info: bool }
+export struct Pad { name: string, state: string, ok: bool }
+export struct Choice { name: string, detail: string }
+export struct Known { serial: string, end: string, state: string, there: bool, shown: bool, listed: bool } // end: its number's last characters
+
+export global App {
+    in property <bool> live;
+    // --- the root/bootloader-unlock checks (src/adb.rs, src/connection.rs)
+    in property <bool> checks-blocked;
+    in property <bool> device-ready;     // both root and bootloader-unlocked
+    in property <string> checks-error;
+    in property <bool> connection-busy;
+    in property <string> connection-status;
+    in property <string> connection-detail;
+    in property <bool> usb-out-on;     // data goes through the cable, to the headset and back
+    in property <bool> usb-in-on;
+    in property <string> version;
+    in property <bool> app-current: true;
+    in property <bool> locked-open; // an installation runs: the window does not close
+    in property <bool> maximised;
+    in-out property <bool> settings-open;
+    in property <image> clip;       // the welcome page's film
+    in property <image> boot;       // the boot animation
+    in property <float> intro: 0;   // 1: the black start covers the window
+
+    // --- the way through the pages (src/gui.rs moves these)
+    in property <int> step: 1;            // 1..4, the four parts of an installation; 0: outside of it
+    in property <float> step-value: 0;
+    in property <bool> step-works;
+    in property <bool> step-failed;
+
+    // --- the app's own update, and the driver
+    in property <string> job-state;
+    in property <string> job-detail;
+    in property <float> job-value;
+    in property <bool> job-works;
+    in property <bool> job-done;
+
+    // --- the headset to install on
+    in property <[Device]> devices;
+    in-out property <int> device-index;
+    in property <bool> usb-denied;       // Linux: no right to open it
+    in property <string> wrong-name;
+    in property <[CheckLine]> checks;
+    in property <bool> checks-ok;
+    in property <bool> checks-busy;      // nothing is wrong so far, something is still being looked at
+
+    // --- the planned install pipeline (src/install.rs): stages shown before
+    // anything is downloaded or written; their "value" stays "Not started".
+    in property <[CheckLine]> install-stages;
+
+    // --- the backup
+    in property <string> backup-size;
+    in property <string> backup-time;
+    in property <string> backup-dir;
+    in property <string> backup-room;    // "5 GB free, 14 GB needed", "" when it fits
+    in property <bool> backup-made;
+    in property <string> local;  // the version built on this PC, "" without one
+    in-out property <int> installs;      // what an installation takes: 0 stable, 1 test, 2 the one built here
+    in property <bool> again;   // SteamOS is on the headset already: there is no backup to speak of
+    in property <string> backup-found;   // one of this headset that the PC has already, "" without one
+    in property <bool> backup-unplugged;
+    in property <string> backup-why;
+    in property <string> backup-help;
+
+    // --- the games' saves
+    in property <string> saves-text;     // what is on the headset, "" when there is nothing to keep
+    in-out property <bool> keep-saves: true;
+    in property <string> saves-made;     // those of this installation: "games: 12, 340 MB"
+    in property <bool> saves-only;       // the work is about them alone
+    in property <string> saves-back;     // how they came to the headset, once it is installed
+    in property <bool> saves-failed;
+    in property <bool> can-saves;        // the headset can be asked for its own
+    in property <[Choice]> saves-choices;
+    in property <bool> saves-ready: true;
+    in-out property <int> saves-index;
+    callback do-saves();
+    callback pick-saves();
+    callback put-saves();
+
+    // --- Meta's update, before an installation
+    in property <string> meta-versions;  // "Horizon OS v7 → v50"
+    in property <string> meta-title;
+    in property <string> meta-keeps;     // of the backup, "" without one
+    in property <string> meta-keeps-text;
+    in property <string> meta-size;
+    in property <string> meta-time;
+    in property <bool> meta-asks;        // Android waits for the user's yes to this PC
+    in property <bool> meta-unplugged;
+    in property <string> meta-why;
+    in property <string> meta-help;
+    in property <[Pad]> pads;
+    in property <bool> pads-slow;
+    callback do-meta();
+    callback skip-meta();
+    callback skip-pads();
+
+    // --- a long work: installation, backup, repair, return to Horizon OS
+    in property <[Part]> parts;
+    in property <float> value;
+    in property <string> percent;
+    in property <string> remains;
+    in property <string> step-name;
+    in property <string> step-more; // the package under way, and that it takes long
+    in property <string> step-detail;
+    in property <bool> led-live;
+    in property <bool> backup-away; // its drive or network share does not answer, in the middle of a restore
+    in property <color> led: #ffffff;
+    in property <color> led-light: #4d6f96;  // the same on the light theme (gui.rs, bar_colour)
+    in property <bool> cable; // this work's data goes through the cable, where it is counted (gui.rs, by_cable)
+    in property <bool> cable-reads; // a backup: most of it comes from the headset
+    in property <string> usb-out;
+    in property <string> usb-in;
+    in property <[duration]> dots-out;
+    in property <[duration]> dots-in;
+    in property <string> log; // only while details-open: src/gui.rs, show_log
+    in-out property <bool> details-open;
+    in-out property <bool> log-follows: true; // its last line stays in sight; false: somebody reads further up
+    callback read-log();
+    in property <Stop> stop;
+    in property <string> stop-why;
+    in property <string> stop-help;
+    in property <float> wall-opacity;
+    in property <[image]> wall;
+    in property <float> wall-gap; // between two covers, in widths of one
+    in-out property <int> channel; // 0 stable, 1 test
+    in-out property <int> app-channel; // the app's own
+    in property <string> app-updated;   // "The app was updated to version 1.0.1"
+    in-out property <bool> app-told;    // that line is there; it goes by itself
+    in property <string> operation-title;
+    in property <string> operation-end;
+    in property <string> operation-button;
+    in property <bool> operation-done;
+    in property <bool> operation-cancels;
+    in property <bool> operation-folder; // it made a file, whose folder can be opened
+
+    // --- the installing page's tips (src/tips.rs)
+    in property <[string]> tips;
+    in property <int> tip;
+
+    // --- the headsets this app knows
+    in property <[Known]> headsets;
+    in property <bool> several;          // there is a choice: each has its tab
+    in property <bool> any-headset;
+    in property <string> serial;         // of the one that is shown, "" when it is the only one
+    in property <string> serial-end;     // its last characters, for a narrow window
+    in property <string> about;          // its number and its last backup, on its page
+    in property <string> target;         // of the one that is being installed, "" when there is no other
+    callback choose-headset(int);
+    callback forget-headset(int);
+
+    // --- the headset that runs SteamOS
+    in property <Headset> headset: Headset.away;
+    in property <string> headset-state;
+    in property <string> model;
+    in property <bool> known;            // its battery and storage were read, now or before
+    in property <string> battery;
+    in property <float> battery-value;
+    in property <string> storage;
+    in property <float> storage-value;
+    in property <string> system;
+    in property <string> system-next;    // "1.1 available"
+    in property <string> message;
+    in property <bool> disk-busy;
+    in property <bool> logs-busy;
+    in property <string> update-title;
+    in property <string> update-news;
+    in property <string> update-back;    // the version it falls back to
+    in property <int> update-state;      // 0 offered, 1 at work, 2 ready
+    in property <bool> update-built;     // it is the version built on this PC, not a release
+    in property <string> built;          // that version, "" without one or without a headset
+    in property <string> previous;       // the version before, "" without one
+    in property <[Choice]> horizon-choices;
+    in property <bool> horizon-ready: true;   // false while the backups are looked for
+    in-out property <int> horizon-index;
+    in property <string> flash;          // a line that appears for a while: "Report copied"
+
+    // --- backups of SteamOS
+    in property <string> steamos-size;
+    in property <string> steamos-time;
+    in property <string> steamos-room;   // "5 GB free, 14 GB needed", "" when it fits
+    in property <string> steamos-found;  // the last one of the headset to install, "" without one
+    in property <[Choice]> steamos-choices;
+    in property <bool> steamos-ready: true;   // false while they are looked for
+    in-out property <int> steamos-index;
+    in property <string> backup-count;   // how many there are to put back; "" until they are counted
+    in property <string> saves-count;
+    in property <bool> can-keep;         // the headset can be asked for one, or have one put back
+    in-out property <bool> keep-first;   // before Horizon OS
+    in property <string> keep-first-text;
+    in property <string> operation-why;  // why the last work of this page stopped
+    callback do-keep();
+    callback pick-steamos();
+    callback restore-steamos();
+    callback open-kept();
+
+    // --- settings
+    in property <[string]> languages;
+    in-out property <int> language;
+    in-out property <int> look;
+    in-out property <bool> logs: true;
+    in property <bool> at-work;          // a page that must not be left: no tabs, no first start
+    in property <bool> aside;            // Help was opened from an installation that stopped: it has a way back to it
+
+    callback start();
+    callback already();
+    callback back();
+    callback next();
+    callback skip-intro();
+    callback install-driver();
+    callback allow-usb();
+    callback pick-device(int);
+    callback open-queststack();
+    callback check-again();
+    callback do-backup();
+    callback no-backup();
+    callback use-backup();
+    callback pick-folder();
+    callback open-folder();
+    in-out property <bool> cancel-asks; // "Cancel" was pressed, or the window closed: nothing stops before the answer
+    callback cancel-backup();
+    callback retry-backup();
+    callback install();
+    callback resume();
+    callback copy-log();
+    callback open-logs();
+    callback copy-report();
+    callback fetch-logs();
+    callback go(Page);
+    callback open-files();
+    callback open-shell();
+    callback see-update(bool);           // (the one built on this PC?)
+    callback do-update();
+    callback restart-headset();
+    callback open-release();
+    callback start-steamos();
+    callback repair();
+    callback rollback();
+    callback reinstall();
+    callback pick-backup();
+    callback to-horizon();
+    callback operation-close();
+    callback set-language(int);
+    callback set-look(int);
+    callback set-channel(int);
+    callback set-app-channel(int);
+    callback settings-closed();
+    callback set-installs(int);
+    callback set-logs(bool);
+    callback see-first-start();
+    callback open-github();
+    callback open-issue();
+    callback open-licences();
+    callback minimise();
+    callback maximise();
+    callback close();
+    callback drag();
+    callback resize(int); // 0..7: north, then clockwise
+}
