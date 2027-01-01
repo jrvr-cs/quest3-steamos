@@ -1,19 +1,76 @@
 #!/bin/bash
 node=/dev/quest3-encoder
 here=/opt/quest3
+own=/var/lib/quest3
+log=/tmp/quest3-recorder.log
+boot=/proc/sys/kernel/random/boot_id
 say() { echo "$*"; echo "quest3-record: $*" > /dev/kmsg; }
 off() { rm -f $node; }
+mark() { [ -e $own/recorder.$1 ] || { mkdir -p $own && cat $boot > $own/recorder.$1 && sync $own/recorder.$1 $own; }; }
+unmark() { [ ! -e $own/recorder.$1 ] || { rm -f $own/recorder.$1; sync $own; }; }
 try() {
   rm -f /tmp/quest3-recorder.h264
   timeout -k 5 40 runuser -u steamos -- env LD_PRELOAD=$here/recorder.so $here/recorder-check "$@" 2>&1 | while IFS= read -r line; do say "$line"; done
   return "${PIPESTATUS[0]}"
 }
+switch_on() {
+  local file code=1
+  for file in video recorder.so recorder-check modules/quest3.video; do
+    [ -f $here/$file ] || { say "$file is not in this start image"; return 1; }
+  done
+  off
+  . $here/video || return 1
+  mark test || { say "no note for a crash could be written, recordings stay on the processor"; return 1; }
+  if video_driver && video_node video33 $node; then
+    say "testing it with a small picture, then a large one"
+    try 1280 720 60 && try 3840 2160 120 && code=0
+  fi
+  unmark test
+  [ $code = 0 ] && { say "recordings use the video chip"; return; }
+  off
+  say "the test failed, recordings stay on the processor"
+  return 1
+}
+recording() {
+  local task
+  for task in $(pgrep -x steam); do
+    [ -z "$(find /proc/$task/fd -lname "$node*" -print -quit 2>/dev/null)" ] || return 0
+  done
+  return 1
+}
+crashed() {
+  local name found=1
+  for name in test busy; do
+    [ -e $own/recorder.$name ] && [ "$(cat $own/recorder.$name)" != "$(cat $boot)" ] || continue
+    mv -f $own/recorder.$name $own/recorder.crashed
+    sync $own
+    found=0
+  done
+  return $found
+}
+watch() {
+  local size seen=
+  while sleep 3; do
+    size=$(stat -c %s $log 2>/dev/null)
+    [ "$size" != "$seen" ] || [ -e $own/recorder.busy ] || continue
+    seen=$size
+    if recording; then mark busy; else unmark busy; fi
+  done
+}
+state() {
+  if [ -e $own/recorder.crashed ]; then echo "The headset stopped while the video chip was in use. Recordings use the processor until you type: record chip"
+  elif [ -e $own/recorder.off ]; then echo "Recordings use the processor, as you chose."
+  elif [ -e $node ]; then echo "Recordings use the video chip."
+  else echo "Recordings use the processor now. The video chip is switched on a little after SteamVR has started."
+  fi
+}
 case "${1:-}" in
-  chip | cpu | check) ;;
+  chip | cpu | check | auto) ;;
   *)
-    echo "record chip    recordings use the video chip until SteamOS restarts"
+    state
+    echo "record chip    recordings use the video chip, now and after each start"
     echo "record check   encodes a test picture with it"
-    echo "record cpu     recordings use the processor again"
+    echo "record cpu     recordings use the processor, now and after each start"
     exit 1
     ;;
 esac
@@ -21,7 +78,8 @@ esac
 case "$1" in
   cpu)
     off
-    say "the next recording uses the processor"
+    mkdir -p $own && touch $own/recorder.off && rm -f $own/recorder.crashed
+    say "recordings use the processor, now and after each start"
     exit 0
     ;;
   check)
@@ -29,18 +87,22 @@ case "$1" in
     try 3840 2160 120
     exit
     ;;
+  chip)
+    ! recording || { say "a recording is running, end it first"; exit 1; }
+    rm -f $own/recorder.off $own/recorder.crashed
+    switch_on
+    exit
+    ;;
 esac
-for file in video recorder.so recorder-check modules/quest3.video; do
-  [ -f $here/$file ] || { say "$file is not in this start image"; exit 1; }
+! crashed || say "the last start ended while the video chip was in use"
+for name in crashed off; do
+  [ ! -e $own/recorder.$name ] || { state | while IFS= read -r line; do say "$line"; done; break; }
 done
-off
-. $here/video || exit 1
-video_driver && video_node video33 $node || exit 1
-say "testing it with a small picture, then a large one"
-if try 1280 720 60 && try 3840 2160 120; then
-  say "recordings use the video chip until SteamOS restarts"
-else
-  off
-  say "the test failed, recordings stay on the processor"
-  exit 1
+trap 'exit 0' TERM
+trap 'unmark test; unmark busy' EXIT
+if [ ! -e $own/recorder.crashed ] && [ ! -e $own/recorder.off ]; then
+  until [ -e /run/quest3-tracking.loaded ] && [ "$(cat /tmp/q3svr/state 2>/dev/null)" = running ]; do sleep 3; done
+  sleep 20
+  [ -e $node ] || [ -e $own/recorder.off ] || switch_on
 fi
+watch

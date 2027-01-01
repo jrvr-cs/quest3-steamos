@@ -1,4 +1,5 @@
-video_driver() {
+video_driver() { (flock -w 60 9 && load_video_driver) 9> /run/quest3-video.lock; }
+load_video_driver() {
   [ -f /opt/q3s/firmware/vpu33_4v.mbn ] || { say "the video chip's firmware is not here"; return 1; }
   [ -e /run/quest3-tracking.loaded ] || { say "the drivers of head tracking are not loaded yet, start SteamVR first"; return 1; }
   echo 0 > /proc/sys/kernel/panic
