@@ -770,6 +770,19 @@ The wait is compiled on GitHub, the rest is not.
 - **The picture froze for a while until the Steam menu was opened.** Cause open. Before the menu was opened at 14:18:53 the PC counted 1073 pictures in 15 s and none as not displayed, so they kept coming; whether the game itself stood still is not known.
 - **Green lines:** a photo shows a green rectangle whose lines lie on the tiles of SteamVR's empty room. It looks like the play area marked on that floor, and not like a fault of the picture. What switches it on after a stream is not known; SteamVR says the edges of the play area are not shown.
 
+**Tenth try (2027-01-01, log `steamos-own-20270101-143151`, a stream of 174 seconds): the colours stay right, waiting does not help against the stutter.**
+
+- The search for the best moment ran twice. Pictures not shown of 128, for waits of 0, 2, 4, 6, 8, 10 and 12 ms: 21, 21, 20, 10, 11, 20, 17 and later 23, 14, 24, 27, 21, 21, 26. The 6 ms it kept first then gave 18 to 26, the 2 ms it kept later 12 to 28. That is chance, so the search is taken out again.
+- **The stutter is not caused by streaming.** Gorilla Tag on the headset itself shows the same pattern in the log `steamos-own-20270101-123310`: 12 of 128 pictures not shown and 12 shown twice. SteamVR without a game has none. So pictures get lost between any program and SteamVR, and this also explains at least part of the stutter in the headset's own games.
+- During the stream the display layer's own numbers were not logged, so whether every refresh got a picture is not known for it.
+- **The world stood still while the Steam menu did not**, before a game was started on the PC. The wearer says it still followed the head. In the first stretch the PC counted 583 of 996 pictures as mispredicted, later almost none. Cause open.
+- The green grid is only there after a stream, not before. What switches it on is not known.
+
+**New, not tried yet, measurements only:**
+
+- The display layer (`image/src/layer/q2handover.h`) counts at each refresh how many new pictures another program finished since the last one, and how long before. The log has it as "hand-over". If a picture is missing there, the program or the graphics chip was late; if none is, SteamVR leaves it out itself.
+- The bridge (`quest3/src/decoder_same.h`) counts pictures from the PC that show the same as the one before. With a moving head this tells whether the PC sends a still world.
+
 Not known yet: whether the PC then sends a picture, whether the colours are right, also behind an open menu (SteamVR's shaders are newer than the ones the Quest 2 version replaced), and how smooth it is over Wi-Fi.
 
 Tests: `quest3/src/decoder_check.sh` with a made-up chip, which also runs in the GitHub build, and `quest3/test_stream.py`.
