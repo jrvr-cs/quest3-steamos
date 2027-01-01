@@ -1778,6 +1778,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL q_AcquireNextImage2KHR(VkDevice dv, const 
 	do r = acq_retry(d->AcquireNextImage2KHR(dv, ai, i), ai->timeout, t0, &n); while (r == VK_NOT_READY && ai->timeout);
 	return r;
 }
+static void hand_present(void);
 static VKAPI_ATTR VkResult VKAPI_CALL q_QueuePresentKHR(VkQueue q, const VkPresentInfoKHR *pi)
 {
 	struct dev *d = dev_of(q);
@@ -1787,6 +1788,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL q_QueuePresentKHR(VkQueue q, const VkPrese
 	{   uint64_t t = now_ns();
 		if (g_pi_last) { uint64_t r = (t - g_pi_last + g_panel_P / 2) / g_panel_P; g_pi_hist[r > 5 ? 5 : r]++; }
 		g_pi_last = t; if (g_tick_ns && t > g_tick_ns) { g_phase_sum += t - g_tick_ns; g_phase_n++; } }
+	hand_present();
 	VkResult res = VK_SUCCESS;
 	const VkPresentIdKHR *pid = 0;
 	for (const VkBaseInStructure *b = pi->pNext; b; b = b->pNext) if (b->sType == VK_STRUCTURE_TYPE_PRESENT_ID_KHR) pid = (const VkPresentIdKHR *)b;
@@ -2535,6 +2537,7 @@ static uint64_t sem_local(struct ssem *e)
 	if (f) f(e->d->dev, e->sem, &v);
 	return v;
 }
+#include "q2handover.h"
 static void sem_sync(struct ssem *e)   // g_semlock held: copy the higher of the two values over
 {
 	uint64_t l = sem_local(e), sh = __atomic_load_n(e->ctr, __ATOMIC_ACQUIRE), sh0 = sh;
@@ -2543,6 +2546,7 @@ static void sem_sync(struct ssem *e)   // g_semlock held: copy the higher of the
 		uint64_t m = __atomic_load_n(e->ctr + 1, __ATOMIC_ACQUIRE); e->ctr[2] = g_bellid;
 		while (l > m) if (__atomic_compare_exchange_n(e->ctr + 1, &m, l, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) break;
 	}
+	if (l > sh) hand_told(e->ctr, getpid(), now_ns());
 	while (l > sh) { if (__atomic_compare_exchange_n(e->ctr, &sh, l, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) break; }
 	if (l > sh0 && g_bell) { __atomic_add_fetch(g_bell, 1, __ATOMIC_SEQ_CST); syscall(SYS_FUTEX, g_bell, 1 /*WAKE*/, 0x7fffffff, 0, 0, 0); }
 	if (sh > l) {
@@ -2552,6 +2556,22 @@ static void sem_sync(struct ssem *e)   // g_semlock held: copy the higher of the
 	}
 	if (l == sh0) return;
 	if (told) g_sem_told++; else { g_sem_found++; g_semfound = now_ns(); }
+}
+static void hand_present(void)
+{
+	static uint64_t told;
+	uint64_t now = now_ns(), self = getpid();
+	char text[4][480];
+	int lines = 0;
+	if (!g_semthr) return;
+	pthread_mutex_lock(&g_semlock);
+	for (int i = 0; i < g_semhi && i < HAND_SLOTS; i++) if (ssems[i].ctr && !ssems[i].gone) hand_seen(i, ssems[i].ctr, ssems[i].wval, self, now);
+	if (now - told >= 10000000000ull) {
+		told = now;
+		for (int i = 0; i < HAND_SLOTS && lines < 4; i++) lines += hand_line(&hand_overs[i], text[lines], sizeof text[0]) > 0;
+	}
+	pthread_mutex_unlock(&g_semlock);
+	for (int i = 0; i < lines; i++) qlog("hand-over: %s", text[i]);
 }
 static void ssem_free(struct ssem *e)   // g_semlock held
 {

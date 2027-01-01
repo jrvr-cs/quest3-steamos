@@ -68,6 +68,12 @@ jobs:
           clang --target=aarch64-linux-gnu -shared -nostdlib -fuse-ld=lld -Wl,-soname,libc.so.6 -o /tmp/layer/libc.so.6 libcstub.c
           clang --target=aarch64-linux-gnu -O2 -fPIC -shared -nostdlib -ffreestanding -fno-stack-protector -fvisibility=hidden -I/tmp/vkh/include -fuse-ld=lld \
             -mno-outline-atomics -Wl,-z,defs -Wl,-soname,libq2vrdisplay.so -o ../../../quest3/prebuilt/libq2vrdisplay.so q2vrdisplay.c /tmp/layer/libc.so.6
+      - name: Finished pictures reach SteamVR and are counted
+        run: |
+          clang -g -Wall -fsanitize=address,undefined quest3/src/handover_check.c -o /tmp/handover
+          /tmp/handover
+          clang -w -Iimage/src/layer -I/tmp/vkh/include tools/test_layer_sync.c -lpthread -o /tmp/sync
+          /tmp/sync
       - name: A game's pictures are stored the way SteamVR stores them
         run: |
           clang -w -g -Iimage/src/layer -I/tmp/vkh/include quest3/src/share_check.c -lpthread -o /tmp/share
