@@ -783,6 +783,13 @@ The wait is compiled on GitHub, the rest is not.
 - The display layer (`image/src/layer/q2handover.h`) counts at each refresh how many new pictures another program finished since the last one, and how long before. The log has it as "hand-over". If a picture is missing there, the program or the graphics chip was late; if none is, SteamVR leaves it out itself.
 - The bridge (`quest3/src/decoder_same.h`) counts pictures from the PC that show the same as the one before. With a moving head this tells whether the PC sends a still world.
 
+**Eleventh try (2027-01-01, log `steamos-own-20270101-151511`, Gorilla Tag on the headset, then a stream of 169 seconds): the changed display layer runs without trouble, but it measured the wrong program.**
+
+- All "hand-over" lines belong to one of SteamVR's own menu programs, which draws rarely. At most four lines were written every 10 seconds, in the order of the counters, and the menus come first. Now the three programs with the most new pictures are written down, menus that draw rarely are left out, and a program that only counts (Android's driver) is shown too. New as well: how long the graphics chip took from being asked until it was done.
+- Gorilla Tag on the headset stuttered differently from the stream, says the wearer. SteamVR agrees: a new picture came every 24 to 34 ms on average, unevenly, while the stream's come every 13.9 ms and 17 to 28 of 128 are not shown. So the headset's own game was too slow here, which is another fault than the stream's. In the tenth try's comparison the game drew at full speed.
+- The world froze again before a game ran on the PC. It stayed in place when the head turned and recovered by itself. Of the PC's pictures in the 20 seconds before the menu was opened 156 and 111 of 720 showed the same as the one before, otherwise 0 to 18. So the PC kept sending new pictures, with more repeats than usual; a still head gives repeats too.
+- The PC's SteamVR lists no game during this stream.
+
 Not known yet: whether the PC then sends a picture, whether the colours are right, also behind an open menu (SteamVR's shaders are newer than the ones the Quest 2 version replaced), and how smooth it is over Wi-Fi.
 
 Tests: `quest3/src/decoder_check.sh` with a made-up chip, which also runs in the GitHub build, and `quest3/test_stream.py`.
