@@ -134,6 +134,8 @@ int raw_ioctl(int fd, unsigned long number, void *arg)
 		struct v4l2_pix_format_mplane *p = &f->fmt.pix_mp;
 		int side = f->type != PICTURES;
 		NEED(!count[side] && p->num_planes == 1);
+		NEED(p->colorspace == V4L2_COLORSPACE_REC709 && p->ycbcr_enc == V4L2_YCBCR_ENC_709);
+		NEED(p->xfer_func == V4L2_XFER_FUNC_709 && p->quantization == V4L2_QUANTIZATION_FULL_RANGE);
 		if (!side) {
 			width = p->width, height = p->height, line = (width + 127) & ~127u, rows = (height + 31) & ~31u;
 			p->height = (height + 15) & ~15u;

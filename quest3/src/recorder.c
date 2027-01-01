@@ -44,6 +44,7 @@ struct memory { int fd; char *at; size_t size; };
 struct side { struct memory memory[ROOM]; uint32_t count, size; };
 struct encoder {
 	int fd, heap, hevc;
+	int plain;
 	struct side side[2];
 	char header[4096];
 	size_t header_size;
@@ -133,6 +134,11 @@ static int start(const char *path, int flags)
 	return fd;
 }
 
+static int unnamed(const struct v4l2_pix_format_mplane *p)
+{
+	return !p->colorspace && !p->ycbcr_enc && !p->quantization && !p->xfer_func;
+}
+
 static int set_format(struct encoder *e, struct v4l2_format *f)
 {
 	struct v4l2_pix_format_mplane *p = &f->fmt.pix_mp;
@@ -141,9 +147,17 @@ static int set_format(struct encoder *e, struct v4l2_format *f)
 		release(e, PICTURES);
 		release(e, PACKETS);
 		e->header_size = 0;
+		e->plain = p->pixelformat == V4L2_PIX_FMT_NV12 && unnamed(p);
 	} else e->hevc = p->pixelformat == V4L2_PIX_FMT_HEVC;
 	uint32_t wanted = p->pixelformat;
 	p->num_planes = 1;
+	int named = e->plain && unnamed(p);
+	if (named) {
+		p->colorspace = V4L2_COLORSPACE_REC709;
+		p->ycbcr_enc = V4L2_YCBCR_ENC_709;
+		p->xfer_func = V4L2_XFER_FUNC_709;
+		p->quantization = V4L2_QUANTIZATION_FULL_RANGE;
+	}
 	if (raw_ioctl(e->fd, VIDIOC_S_FMT, f)) {
 		int why = errno;
 		say("format %.4s %ux%u refused: %s", (char *)&wanted, width, height, strerror(why));
@@ -151,7 +165,7 @@ static int set_format(struct encoder *e, struct v4l2_format *f)
 		return -1;
 	}
 	uint32_t line = p->plane_fmt[0].bytesperline, size = p->plane_fmt[0].sizeimage;
-	say("format %.4s %ux%u: the chip says %.4s %ux%u, line %u, %u bytes", (char *)&wanted, width, height, (char *)&p->pixelformat, p->width, p->height, line, size);
+	say("format %.4s %ux%u: the chip says %.4s %ux%u, line %u, %u bytes, colours %u %u %u %u%s", (char *)&wanted, width, height, (char *)&p->pixelformat, p->width, p->height, line, size, p->colorspace, p->ycbcr_enc, p->xfer_func, p->quantization, named ? " named here" : "");
 	e->side[f->type == PACKETS].size = size;
 	if (f->type != PICTURES) return 0;
 	if (p->pixelformat != wanted || line < width || (wanted == V4L2_PIX_FMT_NV12 && (uint64_t)line * rows * 3 / 2 > size)) {
