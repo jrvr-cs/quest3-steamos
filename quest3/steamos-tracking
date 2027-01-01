@@ -15,7 +15,14 @@ state busy
 say "$(/opt/quest3/receive 2>&1 | tail -n 1)"
 [ -f /opt/q3s/meta/island-inner.sh ] || { state "its files are not here"; say "no files"; exit 0; }
 calibration=/opt/q3s/persist
-wheel() { cat /sys/bus/i2c/drivers/ak09973/*/iio:device*/in_magn_z_raw 2>/dev/null | head -n 1; }
+wheel() {
+  local f
+  for f in /sys/bus/i2c/drivers/ak09973/*/iio:device*/in_magn_z_raw /sys/bus/i2c/drivers/as5510/*/adc_raw_value; do
+    [ -r "$f" ] || continue
+    cat "$f" 2>/dev/null
+    return
+  done
+}
 say "lens distance: sensor $(wheel), from $(cat $calibration/IPD_MIN 2>/dev/null) at $(cat $calibration/IPD_MIN_ADC 2>/dev/null) to $(cat $calibration/IPD_MAX 2>/dev/null) at $(cat $calibration/IPD_MAX_ADC 2>/dev/null)"
 lens() {
   local distance

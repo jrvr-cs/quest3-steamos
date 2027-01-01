@@ -11,7 +11,7 @@
 # docs/controllers-native.md, used with the author's permission): packet 0x8f = {u64 id; u32 pulsar_type; ...;
 # u8 register @19; side channel @20..23; chunks @24}, chunk = u16 header (type bits 0-4, length bits 5-11, fragment
 # bits 12-14, bit 15 last) + data: 0 battery, 2 stick, 3 trigger/grip (2 x 12 bit), 4 buttons, 5 touch.
-# Quest 3S controllers (pulsar type 0x9a......, read from Meta's libsyncboss.so): no side channel, so the chunks start
+# Quest 3/3S controllers (observed pulsar families 0x10 and 0x9a): no side channel, so the chunks start
 # @20; length bits 5-10, bit 11 is a sixth type bit. The newer driver puts a header before each packet: 02, its length, ...
 import mmap, os, select, struct, sys, time
 
@@ -76,9 +76,11 @@ def ctl_get(cid, ptype):
     return c
 
 def packet(d):
-    if len(d) < 24: return
+    # A standalone button report needs only 20 + 2 + 1 bytes on Quest 3/3S.
+    if len(d) < 23: return
     cid, ptype = struct.unpack_from('<QI', d, 0)
-    q3 = ptype >> 24 == 0x9a
+    q3 = ptype >> 24 in (0x9a, 0x10)
+    if not q3 and len(d) < 24: return
     if d[19] >= (1 if q3 else 2): return
     c = ctl_get(cid, ptype); c.npk += 1
     p = d[20 if q3 else 24:]; i = 0

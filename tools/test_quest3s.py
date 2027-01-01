@@ -218,6 +218,22 @@ def test_controller_packets():
     right, left = ns["CTLS"][7], ns["CTLS"][8]
     assert (right.name, right.batt, right.sx, right.sy, right.btn, right.touch) == ("right", 80, 1, -1, 2, 0)
     assert (left.name, left.btn) == ("left", 1)
+    # A standalone release has no other chunks to bring it up to 24 bytes.
+    release = q3[:20] + chunk(4, b"\0")
+    ns["packet"](release[:-1])
+    assert right.btn == 2
+    ns["packet"](release)
+    assert right.btn == 0 and struct.unpack_from("<d", ns["cm"], 136 + 96)[0] == 0
+    ns["packet"](q3[:20] + chunk(4, b"\x01"))
+    assert right.btn == 1
+    ns["packet"](q2[:20] + chunk(4, b"\0"))
+    assert left.btn == 1
+    # Quest 3 family observed on eureka. A sixth type bit is not a length bit.
+    prefix = struct.pack("<QIII", 7, 0x10010000, 0, 0)
+    ns["packet"](prefix + chunk(33, b"\xff") + chunk(2, bytes(4)) + chunk(4, b"\x03"))
+    assert (right.sx, right.sy, right.btn) == (0, 0, 3)
+    ns["packet"](prefix + chunk(4, b"\0"))
+    assert right.btn == 0
 
 
 def test_check():

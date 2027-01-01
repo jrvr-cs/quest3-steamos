@@ -4062,7 +4062,10 @@ if ! pgrep -u $U -x vrcompositor >/dev/null; then
   # desk-86: crashed in vkGetPhysicalDeviceProperties2 with a bad handle right after creating its instance.
   # Log what Vulkan shows this user/environment, and trace the compositor's Vulkan calls (api_dump layer, if installed).
   AD=""; [ -n "$Q2VR_APIDUMP" ] && ls /usr/share/vulkan/explicit_layer.d/*api_dump* >/dev/null 2>&1 && AD="VK_INSTANCE_LAYERS=VK_LAYER_LUNARG_api_dump VK_APIDUMP_LOG_FILENAME=$LOGD/apidump.txt VK_APIDUMP_OUTPUT_FORMAT=text"
-  sed -e "s#^exec ./vrserver --keepalive#export VK_LOADER_DEBUG=error,warn $AD; exec $G ./vrcompositor -debug#" /tmp/q2vr-run.sh > /tmp/q2vr-comp.sh; chmod 755 /tmp/q2vr-comp.sh
+  # Direct launch skips vrserver's environment setup. Pass the selected
+  # Turnip flags to the compositor only, leaving the dashboard unchanged.
+  L "direct compositor: TU_DEBUG=${CTU:-(none)}"
+  sed -e "s#^exec ./vrserver --keepalive#export TU_DEBUG=$CTU VK_LOADER_DEBUG=error,warn $AD; exec $G ./vrcompositor -debug#" /tmp/q2vr-run.sh > /tmp/q2vr-comp.sh; chmod 755 /tmp/q2vr-comp.sh
   ( eval "$VRNS" /tmp/q2vr-comp.sh > $LOGD/vrcompositor-stdout.txt 2>&1 & )
 fi
 echo running > $S/state; L "SteamVR running ($([ "$T" = 0 ] && echo 'until stopped: Ctrl+Alt+V, Stop in Steam, or q2vr stop' || echo "for ${T}s"))"
