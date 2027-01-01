@@ -15,7 +15,30 @@ LIST = """<MPD minBufferTime="PT6.0S" type="static"><Period id="0"><AdaptationSe
 <SegmentTemplate timescale="1000000" duration="3000000" media="chunk-stream0-$Number$.m4s" startNumber="1"/></Representation></AdaptationSet></Period></MPD>"""
 
 
+def video(full, named=True):
+    def number(value):
+        bits = f"{value + 1:b}"
+        return "0" * (len(bits) - 1) + bits
+
+    bits = f"{100:08b}{0:08b}{51:08b}" + number(0) + number(1) + number(0) + number(0) + "00"
+    bits += number(0) + number(2) + number(1) + "0" + number(239) + number(134) + "1" + "1" + "1" + number(0) + number(0) + number(0) + number(4)
+    if named:
+        bits += "1" + "0" + "0" + "1" + f"{5:03b}" + str(int(full)) + "1" + f"{1:08b}" * 3 + "0000"
+    else:
+        bits += "0"
+    bits += "1"
+    bits += "0" * (-len(bits) % 8)
+    plain = b"\x67" + bytes(int(bits[n:n + 8], 2) for n in range(0, len(bits), 8))
+    return b"ftyp....avcC\1\x64\0\x33\xff\xe1" + len(plain).to_bytes(2, "big") + plain + b"\1\0\4\x68"
+
+
 class Clips(unittest.TestCase):
+    def test_the_range_is_read_out_of_the_video(self):
+        self.assertEqual(clips.colours(video(True)), "full range, primaries 1, curve 1, matrix 1")
+        self.assertEqual(clips.colours(video(False)), "narrow range, primaries 1, curve 1, matrix 1")
+        self.assertIn("not named", clips.colours(video(True, False)))
+        self.assertEqual(clips.colours(b"ftyp"), "not told")
+
     def test_it_tells_what_the_player_reads_and_nothing_private(self):
         with tempfile.TemporaryDirectory() as root:
             folder = pathlib.Path(root, "123456789/gamerecordings/video/fg_480_1")

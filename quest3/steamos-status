@@ -208,7 +208,7 @@ playing() {
   [ "$used" -gt 90 ] && [ "${pages_told:-0}" -lt 20 ] || return
   pages_told=$((${pages_told:-0} + 1))
   say "== Steam's pages use $used % of a core, $(grep -E 'MemAvailable|SwapFree' /proc/meminfo | xargs)"
-  top -b -H -d 2 -n 2 -p "$(echo "$ids" | cut -d, -f1-20)" 2>/dev/null | awk '/^top/ { n++ } n == 2 && $9 > 5 { print $9 " % " $12 " " $13 }' | head -n 8 | lines
+  top -b -H -d 2 -n 2 -p "$(echo "$ids" | cut -d, -f1-20)" 2>/dev/null | awk '/^top/ { n++ } n == 2 && $1 ~ /^[0-9]+$/ && $9 > 5 { print $9 " % " $12 " " $13 }' | head -n 8 | lines
 }
 streams() {
   size=$(wc -c /tmp/quest3-decoder.log /tmp/quest3-stream.log 2>/dev/null)
