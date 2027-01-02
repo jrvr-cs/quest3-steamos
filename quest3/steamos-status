@@ -26,7 +26,7 @@ games() {
 }
 pictures() {
   local file size words='ext-image|ext-memory|shared images|tiled rendering'
-  for file in /tmp/q2vrdisplay-*.log /var/log/q3s/vrlogs/vrcompositor-stdout.txt; do
+  for file in /tmp/q2vrdisplay-*.log /var/log/q3s/vrlogs/vrserver-stdout.txt /var/log/q3s/vrlogs/vrcompositor-stdout.txt; do
     size=$(grep -a -c -E "$words" "$file" 2>/dev/null) || continue
     [ "${shown[$file]:-0}" != "$size" ] || continue
     say "== shared images, ${file##*/}"

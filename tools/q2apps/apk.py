@@ -62,6 +62,8 @@ def inspect_apk(path):
         loader = 'lib/arm64-v8a/libopenxr_loader.so'
         if loader in names and apk.getinfo(loader).file_size > 64 << 20:
             raise ValueError('Unusual OpenXR loader')
+        if 'lib/arm64-v8a/libvrapi.so' in names and loader not in names:
+            raise ValueError("This app uses Meta's old VR system (VrApi). SteamVR only works with apps made for OpenXR")
         quest = bool({'lib/arm64-v8a/libOVRPlugin.so', 'lib/arm64-v8a/libOculusXRPlugin.so'} & names)
         return quest, build_id(apk.read(loader)) if loader in names else ''
 
@@ -225,6 +227,9 @@ def command(apk, folder, number, quest, loader, steam_env, steam_limits):
         env |= {'LEPTON_Q2_MODEL': MODEL, 'LEPTON_Q2_MANUFACTURER': 'Oculus'}
     if loader:
         env['LEPTON_Q2_XRLOADER'] = loader
+    if os.environ.get('LEPTON_Q2_SWITCH'):
+        env['LEPTON_Q2_SWITCH'] = os.environ['LEPTON_Q2_SWITCH']
+    env['LEPTON_Q2_TURNIP'] = os.environ.get('LEPTON_Q2_TURNIP') or 'nofdm'
     return ['systemd-run', '--unit=' + UNIT, '--collect', '-p', 'User=steamos', '-p', 'Group=steamos', '-p', 'Delegate=yes',
             '-p', 'KillMode=mixed', '-p', 'CPUAffinity=0-4 6',   # keep 5 available for tracking, 7 for SteamVR
             '-p', 'TimeoutStopSec=25', *steam_limits,

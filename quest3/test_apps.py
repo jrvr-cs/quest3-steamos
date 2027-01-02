@@ -1,6 +1,7 @@
 import importlib.machinery
 import importlib.util
 import io
+import os
 import re
 import pathlib
 import shutil
@@ -103,6 +104,51 @@ class Apps(unittest.TestCase):
             for running, there in (("", False), ("lepton-a", True), ("lepton-a", True), ("", False)):
                 subprocess.run([BASH, "-c", f"RUNNING={running}\n" + line.replace("/run/android-app", mark.as_posix())], check=True)
                 self.assertEqual(mark.exists(), there)
+
+    @unittest.skipUnless(BASH, "needs bash")
+    def test_the_trial_reaches_androids_graphics_driver(self):
+        patch = (HERE.parent / "tools/q2apps/lepton-patch.sh").read_text(encoding="utf-8")
+        parts = [re.search(start + r".*?\n    fi\n", patch, re.S)[0] for start in (r"    if grep -q 'props_echo \"ro.product.model=Lepton\"", r"    if ! grep -q 'q2: quest layer'")]
+        with tempfile.TemporaryDirectory() as folder:
+            place = pathlib.Path(folder)
+            (place / "mounting.sh").write_bytes(b'f() {\n        podman_mount_entry "/dev/kgsl-3d0" "/dev/kgsl-3d0" rw\n}\n')
+            (place / "properties.sh").write_bytes(b'g() {\n  props_echo "ro.product.model=Lepton"\n  props_echo "ro.product.manufacturer=Valve"\n}\n')
+            for _ in range(2):
+                subprocess.run([BASH, "-c", f'LL="{place.as_posix()}"; LP=""\n' + "".join(parts)], check=True)
+            code = f'podman_mount_entry() {{ echo "mount $*"; }}; props_echo() {{ echo "$*"; }}; . "{place.as_posix()}/mounting.sh"; . "{place.as_posix()}/properties.sh"; f; g'
+            with_it = subprocess.run([BASH, "-c", "export LEPTON_Q2_TURNIP=sysmem LEPTON_Q2_SWITCH=/run/android-switch; " + code], check=True, capture_output=True, text=True).stdout
+            without = subprocess.run([BASH, "-c", "unset LEPTON_Q2_SWITCH LEPTON_Q2_TURNIP; " + code], check=True, capture_output=True, text=True).stdout
+            usual = subprocess.run([BASH, "-c", "export LEPTON_Q2_TURNIP=sysmem LEPTON_Q2_SWITCH=; " + code], check=True, capture_output=True, text=True).stdout
+        self.assertEqual(with_it.count("mount /run/android-switch /vendor/etc/turnip ro\n"), 1)
+        self.assertEqual(with_it.count("debug.mesa.tu.debug.file=/vendor/etc/turnip/switch\n"), 1)
+        self.assertNotIn("turnip", without)
+        self.assertNotIn("mesa", without)
+        self.assertNotIn("sysmem", with_it)
+        self.assertEqual(usual.count("debug.mesa.tu.debug=sysmem\n"), 1)
+        self.assertNotIn("turnip", usual)
+
+    @unittest.skipUnless(BASH, "needs bash")
+    def test_the_trial_goes_through_all_settings(self):
+        script = (HERE / "steamos-apps").read_text(encoding="utf-8")
+        body = re.search(r"^settings=.*?\n", script, re.M)[0] + re.search(r"^trial\(\) \{.*?^\}\n", script, re.M | re.S)[0]
+        with tempfile.TemporaryDirectory() as folder:
+            tools = f'switch="{pathlib.Path(folder).as_posix()}"; unit=x; APPS_PART=0; systemctl() {{ :; }}; say() {{ echo "$*"; }}; beeps() {{ echo "$1:$(cat "$switch/switch")"; }}\n'
+            out = subprocess.run([BASH, "-c", tools + body + 'trial; echo "end:$(cat "$switch/switch")"'], check=True, capture_output=True, text=True).stdout.splitlines()
+        for line in ("1:", "2:flushall", "3:sysmem", "4:nolrz", "5:noconcurrentresolves,noconcurrentunresolves", "end:sysmem"):
+            self.assertIn(line, out)
+
+    @unittest.skipUnless(BASH, "needs bash")
+    def test_waiting_for_vr_ends(self):
+        script = (HERE / "steamos-apps").read_text(encoding="utf-8")
+        body = re.search(r"^start\(\) \{.*?^\}\n", script, re.M | re.S)[0]
+        for log, said, never in (("I ActivityManager: Start proc 1185:com.a.b/u0a1 for", "it did not go into VR", "the app is in VR"), ("Start proc 1:com.a.b/u0 x\nxrBeginSession", "the app is in VR", "did not go into VR"), ("nothing", "it did not go into VR", "the app opened")):
+            with tempfile.TemporaryDirectory() as folder:
+                place = pathlib.Path(folder).as_posix()
+                tools = (f'logs="{place}"; unit=x; APPS_STEP=0; switch="{place}/s"; starter=x; pick() {{ echo /a/b.apk; }}; check() {{ :; }}; tell() {{ :; }}; note() {{ cat > /dev/null; }}; say() {{ echo "$*"; }}; systemctl() {{ :; }}; '
+                         f'pgrep() {{ :; }}; python3() {{ echo "extra data: 0 files, 0 MB, for com.a.b"; printf "%s\\n" "$LOG" > "{place}/c-logcat.log"; }}\n')
+                out = subprocess.run([BASH, "-c", tools + body.replace("/tmp/quest3-apps.start", place + "/start") + 'start b ""'], capture_output=True, text=True, env={**os.environ, "LOG": log}, timeout=60).stdout
+                self.assertIn(said, out)
+                self.assertNotIn(never, out)
 
     def test_the_image_has_all_parts(self):
         import pack_ramtest as port

@@ -82,7 +82,7 @@ if [ -f "$LL/mounting.sh" ]; then
     # Both only when the launcher asks through its environment; Steam's own Android games keep Lepton's values.
     if grep -q 'props_echo "ro.product.model=Lepton"$' "$LL/properties.sh" && grep -q 'props_echo "ro.product.manufacturer=Valve"$' "$LL/properties.sh"; then
       sed -i -e 's|props_echo "ro.product.model=Lepton"$|props_echo "ro.product.model=${LEPTON_Q2_MODEL:-Lepton}"  # q2: local Quest APKs|' \
-        -e 's|^\( *\)props_echo "ro.product.manufacturer=Valve"$|\1props_echo "ro.product.manufacturer=${LEPTON_Q2_MANUFACTURER:-Valve}"  # q2: local Quest APKs\n\1if [[ -n "${LEPTON_Q2_XRLOADER:-}" ]]; then props_echo "ro.lepton.soreplace.${LEPTON_Q2_XRLOADER}=/data/steamvr/runtime/bin/androidarm64/libopenxr_loader.so"; fi  # q2: local Quest APKs|' "$LL/properties.sh" && LP="$LP quest-apk"
+        -e 's|^\( *\)props_echo "ro.product.manufacturer=Valve"$|\1props_echo "ro.product.manufacturer=${LEPTON_Q2_MANUFACTURER:-Valve}"  # q2: local Quest APKs\n\1if [[ -n "${LEPTON_Q2_XRLOADER:-}" ]]; then props_echo "ro.lepton.soreplace.${LEPTON_Q2_XRLOADER}=/data/steamvr/runtime/bin/androidarm64/libopenxr_loader.so"; fi  # q2: local Quest APKs\n\1if [[ -n "${LEPTON_Q2_SWITCH:-}" ]]; then props_echo "debug.mesa.tu.debug.file=/vendor/etc/turnip/switch"; elif [[ -n "${LEPTON_Q2_TURNIP:-}" ]]; then props_echo "debug.mesa.tu.debug=${LEPTON_Q2_TURNIP}"; fi|' "$LL/properties.sh" && LP="$LP quest-apk"
     fi
     # desk-274: ION + ashmem (also as /dev/ashmem<boot id>, the name Android 11 opens) right after the KGSL mount, whatever
     # form that line has (a hand-edited mounting.sh broke desk-273's anchor)
@@ -97,7 +97,8 @@ if [ -f "$LL/mounting.sh" ]; then
     # the OpenXR layer Quest APKs need (image/src/questapk), only in containers of such a launch
     if ! grep -q 'q2: quest layer' "$LL/mounting.sh" && grep -q 'podman_mount_entry "/dev/kgsl-3d0" "/dev/kgsl-3d0" rw' "$LL/mounting.sh"; then
       awk '{print} /podman_mount_entry "\/dev\/kgsl-3d0" "\/dev\/kgsl-3d0" rw/ && !d {d=1
-        print "        if [[ -n \"${LEPTON_Q2_XRLOADER:-}\" && -e /usr/share/q2quest/XrApiLayer_Q2_quest.json ]]; then podman_mount_entry /usr/share/q2quest/XrApiLayer_Q2_quest.json /vendor/etc/openxr/1/api_layers/implicit.d/XrApiLayer_Q2_quest.json ro; podman_mount_entry /usr/share/q2quest/libXrApiLayer_Q2_quest.so /data/q2quest/libXrApiLayer_Q2_quest.so ro; fi  # q2: quest layer"}' \
+        print "        if [[ -n \"${LEPTON_Q2_XRLOADER:-}\" && -e /usr/share/q2quest/XrApiLayer_Q2_quest.json ]]; then podman_mount_entry /usr/share/q2quest/XrApiLayer_Q2_quest.json /vendor/etc/openxr/1/api_layers/implicit.d/XrApiLayer_Q2_quest.json ro; podman_mount_entry /usr/share/q2quest/libXrApiLayer_Q2_quest.so /data/q2quest/libXrApiLayer_Q2_quest.so ro; fi  # q2: quest layer"
+        print "        if [[ -n \"${LEPTON_Q2_SWITCH:-}\" ]]; then podman_mount_entry \"${LEPTON_Q2_SWITCH}\" /vendor/etc/turnip ro; fi"}' \
         "$LL/mounting.sh" > "$LL/mounting.sh.q2tmp" && mv "$LL/mounting.sh.q2tmp" "$LL/mounting.sh" && chmod 755 "$LL/mounting.sh" && LP="$LP quest-layer"
     fi
     if [ -f "$NR/usr/share/guestos/android/vendor/.q2gpu" ] && grep -q 'props_echo "ro.hardware.gralloc=minigbm_msm"' "$LL/properties.sh"; then

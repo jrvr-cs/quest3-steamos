@@ -42,6 +42,9 @@ class Launcher(unittest.TestCase):
             self.assertEqual(apk.inspect_apk(self.make(tmp, manifest=b'', openxr_loader=b'junk')), (False, ''))
             with self.assertRaises(ValueError):
                 apk.inspect_apk(self.make(tmp, main=b''))
+            self.assertTrue(apk.inspect_apk(self.make(tmp, manifest=b'', vrapi=b'', OVRPlugin=b'', openxr_loader=elf(ident)))[0])
+            with self.assertRaisesRegex(ValueError, 'VrApi'):
+                apk.inspect_apk(self.make(tmp, manifest=b'', vrapi=b'', OVRPlugin=b''))
             path = Path(tmp) / 'x86.apk'
             with zipfile.ZipFile(path, 'w') as z:
                 z.writestr('AndroidManifest.xml', b'')
@@ -134,7 +137,10 @@ class Launcher(unittest.TestCase):
         self.assertIn('LEPTON_Q2_MODEL=Quest 2', quest)
         self.assertFalse([x for x in quest if 'LD_PRELOAD' in x])
         plain = apk.command(Path('/a/game.apk'), Path('/a'), 5, False, '', env, steam)
-        self.assertFalse([x for x in plain if 'LEPTON_Q2' in x])
+        self.assertIn('LEPTON_Q2_TURNIP=nofdm', plain)
+        with mock.patch.dict(os.environ, {'LEPTON_Q2_TURNIP': 'sysmem'}):
+            self.assertIn('LEPTON_Q2_TURNIP=sysmem', apk.command(Path('/a/game.apk'), Path('/a'), 5, False, '', env, steam))
+        self.assertEqual([x for x in plain if 'LEPTON_Q2' in x], ['LEPTON_Q2_TURNIP=nofdm'])
 
     def test_mode(self):
         with tempfile.TemporaryDirectory() as tmp:
