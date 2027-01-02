@@ -1,5 +1,9 @@
 # SteamOS on the Meta Quest 3
 
+[![Discord](https://img.shields.io/badge/Discord-Join-5865F2?logo=discord&logoColor=white)](https://discord.gg/ZnNxhRrPDj)
+[![Target: Meta Quest 3](https://img.shields.io/badge/Target-Meta%20Quest%203-0467DF?logo=meta&logoColor=white)](docs/Quest3-Status.md)
+[![Target: Meta Quest 3S](https://img.shields.io/badge/Target-Meta%20Quest%203S-0467DF?logo=meta&logoColor=white)](docs/Quest3S-Build.md)
+
 > ### Made possible by [URFAVF3MBOY](https://github.com/URFAVF3MBOY)
 >
 > URFAVF3MBOY got SteamOS running on the Quest 2 in the first place. This project is based on [URFAVF3MBOY/quest2-steamos](https://github.com/URFAVF3MBOY/quest2-steamos) and would not exist without it. [Pubert-CS/quest2-steamos](https://github.com/Pubert-CS/quest2-steamos) continued from there for the Quest 2 and the Quest 3S, and this repository is based on its `3S` branch.
