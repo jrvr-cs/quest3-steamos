@@ -5473,6 +5473,69 @@ class Refreshes:
         say('measured refreshes: asked %d times, one every %.3f ms, the number and its time differ by %.2f to %.2f ms, %d times by more than 1 ms, %d times by a whole refresh, number went back %d times' % (len(seen),
             1000 * each, min(off), max(off), sum(abs(v) > 1 for v in off), sum(abs(v) > 600 * each for v in off), sum(b[1] < a[1] for a, b in zip(seen, seen[1:]))))
 refreshes = Refreshes()
+def arrived(net='/proc/net/dev', chip='/proc/interrupts'):
+    sums = [0, 0]
+    for line in open(net):
+        name, _, rest = line.partition(':')
+        if name.strip() in ('usb0', 'wlan0'): sums[0] += int(rest.split()[0])
+    for line in open(chip):
+        if 'vidc' in line: sums[1] += sum(int(w) for w in line.split()[1:] if w.isdigit() and len(w) < 12)
+    return sums
+class Stops:
+    NAMES = ('data from the PC', 'work of the video chip'); LONG, MOST = 5, 12
+    def __init__(s, read=arrived, say=None): s.read, s.say, s.begin = read, say or log, None
+    def start(s, now):
+        s.begin = s.told = now; s.looked = 0.0; s.last = s.at = None; s.index = None; s.before = None
+        s.usual = [0.0, 0.0]; s.quiet = [None, None]; s.still = s.lost = 0; s.seen = s.missed = s.stops = s.lines = 0
+    def stop(s, now, text):
+        s.stops += 1; s.lines += 1
+        if s.lines <= s.MOST: s.say('measured stop, %.1f s into the stream: %s' % (now - s.begin, text))
+    def flow(s, now):
+        sums = s.read()
+        if s.last is None: s.last, s.at = sums, now; return
+        each = now - s.at
+        if each < 0.08: return
+        if each > 0.5: s.stop(now, 'SteamVR did not answer this check for %.1f s' % each)
+        for k in (0, 1):
+            rate = (sums[k] - s.last[k]) / each
+            if now - s.begin > 5 and s.usual[k] and rate < 0.15 * s.usual[k]:
+                if s.quiet[k] is None: s.quiet[k] = s.at
+                continue
+            if s.quiet[k] is not None and s.at - s.quiet[k] >= 0.25: s.stop(s.quiet[k], 'hardly any %s for %.2f s' % (s.NAMES[k], s.at - s.quiet[k]))
+            s.quiet[k] = None; s.usual[k] = 0.95 * s.usual[k] + 0.05 * rate if s.usual[k] else rate
+        s.last, s.at = sums, now
+    def pictures(s, now, fr):
+        fr = sorted(fr, key=lambda x: x.index)
+        if not fr: return
+        newest = fr[-1].systime
+        if s.index is not None and fr[-1].index < s.index: s.index = s.before = None; s.still = s.lost = 0
+        for x in fr[:-3]:
+            if s.index is not None and x.index <= s.index: continue
+            when = now - (newest - x.systime); pose = tuple(x.pose.m) if x.pose.valid else None
+            if s.before:
+                index, began, was = s.before; s.missed += x.index - index - 1
+                if x.index == index + 1 and x.systime - began > 0.07: s.stop(when, 'SteamVR started no picture for %.0f ms' % (1000 * (x.systime - began)))
+                same = pose is None or pose == was
+                if s.still >= 10 and not same: s.stop(when, s.held())
+                s.still = s.still + 1 if same else 0; s.lost = s.lost + (pose is None) if same else 0
+            if x.presents >= s.LONG: s.stop(when, 'one picture stayed for %d refreshes' % x.presents)
+            s.before = x.index, x.systime, pose; s.index = x.index; s.seen += 1
+    def held(s): return 'an old picture was shown again for %d refreshes, %d of them without a head position' % (s.still, s.lost)
+    def report(s, now):
+        s.say('measured stops: %d found, all %d pictures of %.0f s looked at but %d; usual: %.0f Mbit/s, video chip %.0f times a second' % (s.stops, s.seen, now - s.told, s.missed, s.usual[0] * 8e-6, s.usual[1]))
+        s.told = now; s.seen = s.missed = s.stops = s.lines = 0
+    def step(s, now, read):
+        if s.begin is None: s.start(now)
+        s.flow(now)
+        if now - s.looked > 0.5: s.looked = now; s.pictures(now, read(128))
+        if now - s.told > 60: s.report(now)
+    def leave(s, now):
+        if s.begin is None: return
+        for k in (0, 1):
+            if s.quiet[k] is not None: s.stop(s.quiet[k], 'hardly any %s until the end, %.1f s' % (s.NAMES[k], now - s.quiet[k]))
+        if s.still >= 10: s.stop(now, s.held() + ', until the end')
+        s.report(now); s.begin = None
+stops = Stops()
 def where_report():
     if not power_menu: return
     for origin, name in ((0, 'seated'), (1, 'standing'), (2, 'raw')):
@@ -5599,6 +5662,9 @@ def step():
     if timings:
         try: woke.step(time.monotonic(), frames)
         except Exception as e: log('after sleep: %s' % e)
+    if timings:
+        try: stops.step(time.monotonic(), frames) if os.path.exists(STREAM) else stops.leave(time.monotonic())
+        except Exception as e: log('measured stop: %s' % e)
     if timings and time.time() - t_timing > (10 if os.path.exists('/tmp/q2dashreq') or os.path.exists(STREAM) else 60):      # often only for the benchmarks
         t_timing = time.time()
         try:

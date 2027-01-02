@@ -317,5 +317,25 @@ def refreshes(at):
 good = refreshes(lambda t: (int(t / 0.01389), 0)); bad = refreshes(lambda t: (int(t / 0.01389) - (int(t * 50) % 50 == 0), 0.01389 * (int(t * 50) % 50 == 0)))
 assert ' 0 times by more than 1 ms, 0 times by a whole refresh, number went back 0 times' in good and 'every 13.890 ms' in good, good
 assert ' 0 times by a whole' not in bad, bad
+def watched(bad):
+    t, lines, sums, pics = [0.0], [], [0.0, 0.0], []; w = g['Stops'](lambda: list(sums), lines.append); n = 0
+    while t[0] < 75:
+        held = bad == 'check' and 29.95 < t[0] < 30.05
+        for _ in range(int((1.0 if held else 0.1) / 0.0139)):
+            n += 1; at = n * 0.0139 + (0.2 if bad == 'late' and n > 2000 else 0)
+            pose = types.SimpleNamespace(valid=not (bad == 'lost' and 2000 <= n < 2040), m=[1.0, n if not (bad == 'still' and 2000 <= n < 2040) else 7] + [0.0] * 10)
+            pics.append(types.SimpleNamespace(index=n, systime=at, presents=9 if bad == 'long' and n == 2000 else n % 3, pose=pose))
+        t[0] += 1.0 if held else 0.1
+        if not (bad == 'net' and 30 < t[0] < 30.8): sums[0] += 3e6 * (1 + n % 2 / 2) * (10 if held else 1)
+        if not (bad == 'chip' and 30 < t[0] < 30.8): sums[1] += 200 if held else 20
+        w.step(t[0], lambda k: pics[-k:])
+    w.leave(t[0]); said.extend(lines); return lines
+quiet = watched('')
+assert len(quiet) == 2 and all(x.startswith('measured stops: 0 found') and ' but 0;' in x for x in quiet), quiet
+for bad, word in (('long', 'stayed for 9 refreshes'), ('late', 'no picture for 214 ms'), ('still', 'again for 39 refreshes, 0 of'), ('lost', 'again for 40 refreshes, 40 of'), ('net', 'hardly any data from the PC for 0.'), ('chip', 'hardly any work of the video chip for 0.'), ('check', 'did not answer this check for 1.0 s')):
+    found = [x for x in watched(bad) if x.startswith('measured stop,')]; assert len(found) == 1 and word in found[0] and 27 < float(found[0].split()[2]) < 32, (bad, found)
+with tempfile.TemporaryDirectory() as d:
+    Path(d, 'net').write_text('Inter-| Receive\n face |bytes packets\n  usb0: 700 2 0\n    lo: 50 1 0\n wlan0: 30 1 0\n'); Path(d, 'chip').write_text('      CPU0 CPU1\n 206: 5 6 GICv3 206 Level msm-vidc\n 207: 9 9 GICv3 207 Level other\n')
+    assert g['arrived'](d + '/net', d + '/chip')== [730, 217], 'bytes received, interrupts'
 assert all(any(w in x for w in words) and len(x) < 880 for x in said), [len(x) for x in said]
 print('ok')
