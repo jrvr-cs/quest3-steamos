@@ -22,11 +22,12 @@ typedef struct { uint32_t flags, interval; uint64_t frame; double time; uint8_t 
 typedef struct { int type; uint32_t id; } Device;
 typedef struct { Device head; uint32_t can, buttons; uint16_t pad_x, pad_y; float pad_w, pad_h; uint32_t samples, sample_ms, touches, gap[2]; } Abilities;
 typedef struct { int type; double time; } StateHead;
+typedef struct { double time; uint32_t count; bool last; const uint8_t *strengths; } Buzz;
 typedef struct { StateHead head; uint32_t buttons, pad; float pad_at[2]; uint8_t battery, recentered; uint16_t gap; float trigger, grip; uint32_t touches, gap2; float stick[2], stick_raw[2]; } State;
 typedef struct { int space; uint8_t gap[4]; } Colour;
 
 SIZE(Pose, 28); SIZE(Body, 96); SIZE(Tracking, 104); SIZE(Tracking2, 360); SIZE(InitParms, 48); SIZE(ModeParms, 56);
-SIZE(ChainInfo, 48); SIZE(Layer, 40); SIZE(Projection, 328); SIZE(Submit, 48);
+SIZE(ChainInfo, 48); SIZE(Layer, 40); SIZE(Projection, 328); SIZE(Submit, 48); SIZE(Buzz, 24); SIZE(Abilities, 48);
 
 enum { OK = 0, NOT_READY = -1053, BAD_PARAMETER = -1005, NO_DEVICE = -1051, NOT_DONE = -1052, NO_BOUNDARY = 1001, NO_EVENT = 1002 };
 enum { TURN_TRACKED = 1, PLACE_TRACKED = 2, TURN_VALID = 4, PLACE_VALID = 8, CONNECTED = 128 };

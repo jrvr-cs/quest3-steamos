@@ -21,6 +21,8 @@
 #define say(...) __android_log_print(ANDROID_LOG_INFO, "q3oldvr", __VA_ARGS__)
 #define LOADER "/data/steamvr/runtime/bin/androidarm64/libopenxr_loader.so"
 #define IMAGES 8
+#define BUZZ_SAMPLES 25
+#define BUZZ_MS 2
 int __system_property_get(const char *name, char *out);
 #define LAYERS 8
 
@@ -860,11 +862,12 @@ API int vrapi_GetInputDeviceCapabilities(void *ovr, Device *out)
 	if (!out || out->type != REMOTE || out->id < 1 || out->id > 2) return BAD_PARAMETER;
 	Abilities *a = (Abilities *)out;
 	bool left = out->id == 1;
-	a->can = 1 | 2 | (left ? 4 : 8) | 0x40 | 0x80 | 0x200 | 0x2000 | 0x4000;
+	a->can = 1 | 2 | (left ? 4 : 8) | 0x40 | 0x80 | 0x200 | 0x400 | 0x2000 | 0x4000;
 	a->buttons = (left ? 0x100 | 0x200 | 0x400 | 0x100000 : 1 | 2 | 4) | 0xf0000 | 0x04000000 | 0x20000000 | 0x80000000;
 	a->pad_x = a->pad_y = 0;
 	a->pad_w = a->pad_h = 0;
-	a->samples = a->sample_ms = 0;
+	a->samples = BUZZ_SAMPLES;
+	a->sample_ms = BUZZ_MS;
 	a->touches = (left ? 4 | 8 | 0x400 | 0x2000 : 1 | 2 | 0x800 | 0x4000) | 0x20 | 0x40 | 0x100 | 0x200 | 0x1000;
 	return OK;
 }
@@ -912,9 +915,10 @@ static XrPosef wish(int side)
 	XrTime t = now();
 	if (!asked || t - asked > 300000000) {
 		char text[92] = "";
+		static const int usual[6] = { -12, 17, 8, 52, 29, 2 };
 		int got[6] = { 0 };
 		asked = t;
-		if (__system_property_get("debug.q3oldvr.hands", text) < 1 || sscanf(text, "%d %d %d %d %d %d", got, got + 1, got + 2, got + 3, got + 4, got + 5) != 6) memset(got, 0, sizeof got);
+		if (__system_property_get("debug.q3oldvr.hands", text) < 1 || sscanf(text, "%d %d %d %d %d %d", got, got + 1, got + 2, got + 3, got + 4, got + 5) != 6) memcpy(got, usual, sizeof got);
 		for (int k = 0; k < 6; k++) { int most = k < 3 ? 180 : 200; got[k] = got[k] > most ? most : got[k] < -most ? -most : got[k]; }
 		if (memcmp(set, got, sizeof set)) say("hands: up %d, roll %d, turn %d degrees, forward %d, raise %d, inward %d mm", got[0], got[1], got[2], got[3], got[4], got[5]);
 		memcpy(set, got, sizeof set);
@@ -951,20 +955,32 @@ API int vrapi_GetInputTrackingState(void *ovr, uint32_t id, double seconds, Trac
 	return connected ? OK : NO_DEVICE;
 }
 API void vrapi_RecenterInputPose(void *ovr, uint32_t id) { }
-API int vrapi_SetHapticVibrationSimple(void *ovr, uint32_t id, float strength)
+static int shake(uint32_t id, float strength, int milliseconds, const char *kind)
 {
+	static int told[2];
 	if (id < 1 || id > 2) return BAD_PARAMETER;
 	enter();
+	if (strength > 0 && told[id - 1]++ < 3) say("vibration, %s, %s hand: %.2f for %d ms%s", kind, id == 2 ? "right" : "left", strength, milliseconds, vr.running ? "" : ", no session");
 	if (vr.running) {
 		XrHapticActionInfo info = { XR_TYPE_HAPTIC_ACTION_INFO, 0, vr.action[BUZZ], vr.side[id - 1] };
-		XrHapticVibration buzz = { XR_TYPE_HAPTIC_VIBRATION, 0, 2000000000, XR_FREQUENCY_UNSPECIFIED, strength > 1 ? 1 : strength };
+		XrHapticVibration buzz = { XR_TYPE_HAPTIC_VIBRATION, 0, milliseconds * 1000000LL, XR_FREQUENCY_UNSPECIFIED, strength > 1 ? 1 : strength };
 		if (strength > 0) TRY(xrApplyHapticFeedback, vr.session, &info, (XrHapticBaseHeader *)&buzz);
 		else TRY(xrStopHapticFeedback, vr.session, &info);
 	}
 	leave();
 	return OK;
 }
-API int vrapi_SetHapticVibrationBuffer(void *ovr, uint32_t id, const void *buffer) { return OK; }
+API int vrapi_SetHapticVibrationSimple(void *ovr, uint32_t id, float strength) { return shake(id, strength, 2000, "simple"); }
+API int vrapi_SetHapticVibrationBuffer(void *ovr, uint32_t id, const Buzz *in)
+{
+	int most = 0;
+	if (!in || (in->count && !in->strengths)) return BAD_PARAMETER;
+	uint32_t count = in->count < BUZZ_SAMPLES ? in->count : BUZZ_SAMPLES;
+	if (!count) return OK;
+	for (uint32_t k = 0; k < count; k++) if (in->strengths[k] > most) most = in->strengths[k];
+	int length = count * BUZZ_MS;
+	return shake(id, most / 255.f, length < 30 ? 30 : length, "pattern");
+}
 API int vrapi_GetHandPose(void *ovr, uint32_t id, double seconds, void *out) { return NOT_DONE; }
 API int vrapi_GetHandSkeleton(void *ovr, int hand, void *out) { return NOT_DONE; }
 API int vrapi_GetHandMesh(void *ovr, int hand, void *out) { return NOT_DONE; }

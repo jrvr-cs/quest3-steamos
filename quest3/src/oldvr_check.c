@@ -12,7 +12,8 @@ static struct {
 	int session, waited, begun, ended, chains, chains_gone, held, copies, layers, buzzes;
 	GLuint from[16];
 	int layer[16];
-	XrTime time;
+	XrTime time, length;
+	float strength;
 	XrCompositionLayerProjection last;
 	XrCompositionLayerProjectionView views[2];
 	XrSessionState next[8];
@@ -34,7 +35,7 @@ int __android_log_print(int level, const char *tag, const char *format, ...)
 	return 0;
 }
 
-static const char *property = "";
+static const char *property = "0 0 0 0 0 0";
 int __system_property_get(const char *name, char *out) { strcpy(out, property); return strlen(property); }
 
 #define MAKE(type) *out = (type)handle++; return XR_SUCCESS
@@ -159,7 +160,7 @@ static XrResult f_pull(XrSession s, const XrActionStateGetInfo *info, XrActionSt
 }
 static XrResult f_stick(XrSession s, const XrActionStateGetInfo *info, XrActionStateVector2f *out) { out->isActive = XR_TRUE; out->currentState = (XrVector2f){ -.9f, .05f }; return XR_SUCCESS; }
 static XrResult f_pose(XrSession s, const XrActionStateGetInfo *info, XrActionStatePose *out) { out->isActive = XR_TRUE; return XR_SUCCESS; }
-static XrResult f_buzz(XrSession s, const XrHapticActionInfo *info, const XrHapticBaseHeader *buzz) { fake.buzzes++; return XR_SUCCESS; }
+static XrResult f_buzz(XrSession s, const XrHapticActionInfo *info, const XrHapticBaseHeader *buzz) { const XrHapticVibration *b = (const XrHapticVibration *)buzz; fake.buzzes++; fake.strength = b->amplitude; fake.length = b->duration; return XR_SUCCESS; }
 static XrResult f_calm(XrSession s, const XrHapticActionInfo *info) { fake.buzzes--; return XR_SUCCESS; }
 static XrResult f_gone(XrInstance i) { return XR_SUCCESS; }
 static XrResult f_stop(XrSession s) { return XR_SUCCESS; }
@@ -292,8 +293,8 @@ int main(void)
 	Tracking hand;
 	CHECK(vrapi_GetInputTrackingState(ovr, 2, 0, &hand) == 0 && (hand.status & 15) == 15);
 	NEAR(hand.head.pose.at.z, 3);
-	struct { const char *text; float x, y, z, side; } wishes[] = { { "90 0 0 0 0 0", 0, 1, 0, 0 }, { "0 0 90 0 0 0", 0, 0, 1, 1 }, { "0 90 0 0 0 0", -1, 0, 0, 0 }, { "0 0 0 100 0 0", -1, 0, 0, 0 }, { "nonsense", -1, 0, 0, 0 } };
-	for (int k = 0; k < 5; k++)
+	struct { const char *text; float x, y, z, side; } wishes[] = { { "90 0 0 0 0 0", 0, 1, 0, 0 }, { "0 0 90 0 0 0", 0, 0, 1, 1 }, { "0 90 0 0 0 0", -1, 0, 0, 0 }, { "0 0 0 100 0 0", -1, 0, 0, 0 } };
+	for (int k = 0; k < 4; k++)
 		for (int id = 1; id < 3; id++) {
 			property = wishes[k].text;
 			rest(310);
@@ -307,8 +308,26 @@ int main(void)
 			if (k == 2) NEAR(top.z, id == 2 ? 1 : -1);
 			NEAR(p.position.x, k == 3 ? .9 : 1);
 		}
-	property = "";
+	property = "nonsense";
+	rest(310);
+	XrPosef usual = wish(1), other = wish(0);
+	NEAR(usual.position.z, -.052);
+	NEAR(usual.position.x, -other.position.x);
+	NEAR(turned(usual.orientation, (XrVector3f){ 0, 0, -1 }).y, sin(-12 / 57.29578));
+	property = "0 0 0 0 0 0";
+	rest(310);
 	CHECK(vrapi_SetHapticVibrationSimple(ovr, 1, .5f) == 0 && fake.buzzes == 1 && vrapi_SetHapticVibrationSimple(ovr, 1, 0) == 0 && fake.buzzes == 0);
+	static const uint8_t strengths[40] = { 0, 51, 102, 0, [30] = 255 };
+	Buzz buzz = { 0, 40, true, strengths };
+	CHECK((abilities.can & 0x600) == 0x600 && abilities.samples == 25 && abilities.sample_ms == 2);
+	CHECK(vrapi_SetHapticVibrationBuffer(ovr, 2, &buzz) == 0 && fake.buzzes == 1 && fake.length == 50000000);
+	NEAR(fake.strength, .4);
+	buzz.count = 3;
+	CHECK(vrapi_SetHapticVibrationBuffer(ovr, 2, &buzz) == 0 && fake.buzzes == 2 && fake.length == 30000000);
+	buzz.count = 1;
+	CHECK(vrapi_SetHapticVibrationBuffer(ovr, 2, &buzz) == 0 && fake.buzzes == 1);
+	buzz.count = 0;
+	CHECK(vrapi_SetHapticVibrationBuffer(ovr, 2, &buzz) == 0 && fake.buzzes == 1 && vrapi_SetHapticVibrationBuffer(ovr, 3, 0) == BAD_PARAMETER);
 	uint32_t count = 0;
 	Vec3 corner[4];
 	CHECK(vrapi_GetBoundaryGeometry(ovr, 4, &count, corner) == 0 && count == 4);
