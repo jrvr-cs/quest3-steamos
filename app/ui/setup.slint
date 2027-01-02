@@ -674,6 +674,14 @@ export component Live-setup inherits Body {
             }
         }
     }
+    if !App.at-work && App.setup-model == "3" : Card {
+        Label { text: "Put SteamOS on the headset, or bring Quest OS back"; font-weight: 600; }
+        Label { text: "The Quest 3 installer does this in its own window, with its own safety questions."; color: Theme.dim; }
+        HorizontalLayout {
+            alignment: start;
+            Button { text: "Open the Quest 3 installer"; clicked => { App.open-quest3-installer(); } }
+        }
+    }
     Filler { }
     if !App.at-work : Buttons { Button { text: T.back; clicked => { App.back(); } } }
 }

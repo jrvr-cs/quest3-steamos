@@ -551,6 +551,22 @@ pub fn start(ui: &Main, config: adb::Config) -> Monitor {
         }
     });
     let weak = ui.as_weak();
+    app.on_open_quest3_installer(move || {
+        if let Some(ui) = weak.upgrade() {
+            ui.global::<App>().set_flash("Opening the installer…".into());
+        }
+        let weak = weak.clone();
+        std::thread::spawn(move || {
+            let text = match crate::installer::open() {
+                Ok(()) => "The installer is open in its own window.".to_string(),
+                Err(error) => error,
+            };
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                ui.global::<App>().set_flash(text.into());
+            });
+        });
+    });
+    let weak = ui.as_weak();
     app.on_backend_answer(move |accepted| {
         if let Some(ui) = weak.upgrade() {
             controller.borrow_mut().respond(&ui, accepted);

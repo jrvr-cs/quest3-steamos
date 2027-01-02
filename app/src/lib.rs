@@ -4,6 +4,7 @@ mod bundle;
 pub mod connection;
 pub mod gui;
 pub mod install;
+mod installer;
 pub mod lang;
 pub mod launch;
 pub mod parts;
