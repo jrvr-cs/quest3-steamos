@@ -53,19 +53,21 @@ inside() {
   [ -z "$box" ] || echo "stand-in for Meta's system app: $(as_user timeout 20 podman exec "$box" /system/bin/pm path com.oculus.systemactivities 2>&1 | tail -n 1)" | note
 }
 hands() {
-  local file=${APPS_HANDS:-/var/lib/quest3/hands} names=(up roll turn forward raise inward) now k most box
-  read -r -a now < <(grep -s -x -E '(-?[0-9]{1,3} ){5}-?[0-9]{1,3}' "$file" || echo 0 0 0 0 0 0)
-  if [ "${1:-}" = reset ]; then now=(0 0 0 0 0 0)
+  local name=${package:-$(sed -n 's/^extra data: .* for //p' /tmp/quest3-apps.start 2>/dev/null)} names=(up roll turn forward raise inward) now k most box file usual="-12 17 8 52 29 2"
+  [[ "$name" =~ ^[A-Za-z0-9._]+$ ]] || { echo "Start a game first: apk start NAME"; return 1; }
+  file=${APPS_HANDS:-/var/lib/quest3/hands}.$name
+  read -r -a now < <(grep -s -x -E '(-?[0-9]{1,3} ){5}-?[0-9]{1,3}' "$file" || echo $usual)
+  if [ "${1:-}" = reset ]; then rm -f "$file"; now=($usual)
   elif [ -n "${1:-}" ]; then
     for k in 0 1 2 3 4 5 6; do [ "${names[k]:-}" != "$1" ] || break; done
     most=200; [ $k -gt 2 ] || most=180
     [ $k -lt 6 ] && [[ ${2:-} =~ ^-?(0|[1-9][0-9]{0,2})$ ]] && [ ${2#-} -le $most ] || { echo "apk hands up 10, apk hands roll 10, apk hands turn 10 (degrees), apk hands forward 20, apk hands raise 20, apk hands inward 20 (millimetres), apk hands reset. With a minus it goes the other way."; return 1; }
     now[k]=$2
   fi
-  if [ -n "${1:-}" ]; then mkdir -p "${file%/*}"; echo "${now[*]}" > "$file"; fi
+  if [ -n "${1:-}" ] && [ "$1" != reset ]; then mkdir -p "${file%/*}"; echo "${now[*]}" > "$file"; fi
   box=$(as_user timeout 15 podman ps --format '{{.Names}}' 2>/dev/null | grep -m 1 '^lepton-')
   [ -z "$box" ] || as_user timeout 15 podman exec "$box" /system/bin/setprop debug.q3oldvr.hands "${now[*]}" 2>&1 | note
-  say "hands in old VR games: up ${now[0]}, roll ${now[1]}, turn ${now[2]} degrees, forward ${now[3]}, raise ${now[4]}, inward ${now[5]} mm"
+  say "hands in $name: up ${now[0]}, roll ${now[1]}, turn ${now[2]} degrees, forward ${now[3]}, raise ${now[4]}, inward ${now[5]} mm"
 }
 tell() {
   inside
@@ -73,6 +75,7 @@ tell() {
   find "$home/Applications" "$home"/.local/share/Steam/steamapps/compatdata/*/external/Android/obb -name '*.obb' -printf '%M %u %s %p\n' 2>/dev/null | head -n 12 | note
   find "$lepton" -maxdepth 3 \( -name '*.sh' -o -name lepton \) -type f -exec grep -n -i 'obb' {} + 2>/dev/null | head -n 25 | note
   tail -n 15 $logs/watch.txt 2>/dev/null | note
+  tail -q -n 4 $(ls -t ${logs%/*}/island-*/vibration.log 2>/dev/null | head -n 1) < /dev/null 2>/dev/null | sed 's/^/vibration: /' | note
   tail -n 15 $logs/*-relay.log 2>/dev/null | note
   cat $logs/*-logcat.log 2>/dev/null | grep -a -i -E 'FATAL EXCEPTION|AndroidRuntime|openxr|steamvr|vulkan|turnip|gralloc|MESA|q2quest|q3oldvr|Start proc|Fatal signal|>>> ' | grep -a -v ' F DEBUG .* name: .*:[a-z$]*[0-9] ' | tail -n 60 | note
   python3 /opt/quest3/crash $logs/*-logcat.log 2>&1 | note

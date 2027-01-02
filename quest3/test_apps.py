@@ -162,16 +162,19 @@ class Apps(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             place = pathlib.Path(folder).as_posix()
             tools = 'note() { cat; }; say() { echo "$*"; }; as_user() { case "$*" in *"podman ps"*) echo lepton-5;; *setprop*) echo "set<${*: -1}>";; esac; }\n'
-            run = lambda words: subprocess.run([BASH, "-c", tools + body + "hands " + words], capture_output=True, text=True, env={**os.environ, "APPS_HANDS": place + "/new/hands"}, timeout=60)
-            self.assertIn("set<0 0 0 0 0 0>", run("").stdout)
-            self.assertIn("set<-20 0 0 0 0 0>", run("up -20").stdout)
-            self.assertIn("set<-20 0 0 0 0 35>", run("inward 35").stdout)
+            run = lambda words, name="com.a.b": subprocess.run([BASH, "-c", tools + body + f"package={name}; hands " + words], capture_output=True, text=True, env={**os.environ, "APPS_HANDS": place + "/new/hands"}, timeout=60)
+            self.assertIn("set<-12 17 8 52 29 2>", run("").stdout)
+            self.assertIn("set<-20 17 8 52 29 2>", run("up -20").stdout)
+            self.assertIn("set<-20 17 8 52 29 35>", run("inward 35").stdout)
             for wrong in ("up", "up 181", "up 08", "side 5", "inward 201", "'up; x' 1", "up 1.5"):
                 out = run(wrong)
                 self.assertEqual(out.returncode, 1, wrong)
                 self.assertNotIn("set<", out.stdout)
-            self.assertIn("up -20, roll 0, turn 0 degrees, forward 0, raise 0, inward 35 mm", run("").stdout)
-            self.assertIn("set<0 0 0 0 0 0>", run("reset").stdout)
+            self.assertIn("up -20, roll 17, turn 8 degrees, forward 52, raise 29, inward 35 mm", run("").stdout)
+            self.assertIn("set<-12 17 8 52 29 2>", run("", "com.c.d").stdout)
+            self.assertIn("set<-12 17 8 52 29 2>", run("reset").stdout)
+            self.assertIn("set<-12 17 8 52 29 2>", run("").stdout)
+            self.assertEqual(run("", "'../x'").returncode, 1)
 
     @unittest.skipUnless(BASH, "needs bash")
     def test_the_report_says_what_the_game_loaded(self):
