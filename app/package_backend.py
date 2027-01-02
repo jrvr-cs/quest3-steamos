@@ -31,7 +31,7 @@ def resources():
     # Only tracked runtime resources. Never scan a developer's parts, backups or firmware.
     patterns = [
         "LICENSE", "config/quest3*.txt", "quest3/base", "quest3/prebuilt",
-        "quest3/init", "quest3/steamos-*", "quest3/licences", "quest3s/island-inner.sh",
+        "quest3/init", "quest3/steamos-*", "quest3/stream-*", "quest3/licences", "quest3s/island-inner.sh",
         "quest3s/adb.sh", "quest3s/disk-watch.sh", "quest3s/steamos-root.sh",
         "quest3s/pack_island.py", "quest3s/pack_ramtest.py", "quest3s/wear.py",
         "quest3s/remote.py", "quest3s/check.py",

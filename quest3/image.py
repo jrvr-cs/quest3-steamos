@@ -13,7 +13,7 @@ sys.path.insert(0, str(ROOT / "quest3s"))
 import pack_ramtest as port
 
 import check_module
-from paths import DATA, settings_in_memory
+from paths import DATA, part, settings_in_memory
 from check_kernel import plain, words
 
 LINUX = HERE / "base" / "linux.cpio.gz"
@@ -215,7 +215,7 @@ def main(arguments=None):
         if not chosen.backup or chosen.install or chosen.steamos:
             return "For the Quest 3S there is only the backup image: --backup --quest3s."
         parts = chosen.parts or DATA.parent / "quest3s" / "parts"
-        image, _ = build(parts / "Image-Quest3S", parts / "q3smodules-Quest3S.tar.gz", quest3s=True)
+        image, _ = build(part(parts, "Image-Quest3S"), part(parts, "q3smodules-Quest3S.tar.gz"), quest3s=True)
         out = chosen.out or DATA / "backup-3s.img"
         out.write_bytes(image)
         print(f"{out}: {len(image) / 2**20:.1f} MiB")
@@ -223,18 +223,18 @@ def main(arguments=None):
     chosen.parts = chosen.parts or DATA / "parts"
     drivers = HERE / "prebuilt" / "kernel" / "storage"
     if chosen.backup or chosen.install:
-        image, _ = build(chosen.parts / "Image-Quest3", chosen.parts / "modules-Quest3.tar.gz", keep=drivers, put=chosen.install)
+        image, _ = build(part(chosen.parts, "Image-Quest3"), part(chosen.parts, "modules-Quest3.tar.gz"), keep=drivers, put=chosen.install)
         out = chosen.out or DATA / ("install.img" if chosen.install else "backup.img")
         out.write_bytes(image)
         print(f"{out}: {len(image) / 2**20:.1f} MiB")
         return None
     extra = graphics(DATA / "firmware", None if chosen.steamos else chosen.parts / "q3sgputest.tar.gz")
-    mesa = chosen.parts / "q2gl-Quest3.tar.gz" if chosen.steamos else None
+    mesa = part(chosen.parts, "q2gl-Quest3.tar.gz") if chosen.steamos else None
     if mesa and not mesa.is_file():
         return f"{mesa} is missing: it is in the download q2gl-aarch64 of the workflow build-mesa-gl."
     if mesa and not (DATA / "firmware" / "qca6490" / "amss20.bin").is_file():
         return "The files for graphics and Wi-Fi are missing: python quest3\\firmware.py copies them from the headset in Quest OS."
-    image, order = build(chosen.parts / "Image-Quest3", chosen.parts / "modules-Quest3.tar.gz", extra, mesa, drivers if chosen.own and mesa else None)
+    image, order = build(part(chosen.parts, "Image-Quest3"), part(chosen.parts, "modules-Quest3.tar.gz"), extra, mesa, drivers if chosen.own and mesa else None)
     if chosen.own and len(image) > LARGEST_START:
         return f"The start image has {len(image) / 2**20:.1f} MiB, the headset has room for {LARGEST_START >> 20}."
     out = chosen.out or DATA / (("steamos-own.img" if chosen.own else "steamos.img") if chosen.steamos else "ram-test.img")

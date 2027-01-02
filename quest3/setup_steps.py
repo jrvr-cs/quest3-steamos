@@ -16,7 +16,7 @@ import firmware
 import image
 import install
 import probe
-from paths import DATA
+from paths import DATA, part
 import sound
 import steamos
 import tracking
@@ -121,7 +121,7 @@ def have_parts():
     before = json.loads(known.read_text()) if known.is_file() else {}
     state = {}
     for name, checksum in wanted.items():
-        path = PARTS / name
+        path = part(PARTS, name)
         if not path.is_file():
             return False
         state[name] = [checksum, path.stat().st_size, path.stat().st_mtime_ns]
@@ -151,13 +151,13 @@ def image_is_fresh(made=steamos.IMAGE):
 
 
 def small_image_is_fresh(made=backup.IMAGE):
-    sources = [HERE / "init", HERE / "image.py", HERE / "prebuilt" / "q3keep", HERE / "prebuilt" / "q3put", HERE / "prebuilt" / "picture", *(HERE / "prebuilt" / "kernel" / "storage").glob("*.ko"), PARTS / "Image-Quest3", PARTS / "modules-Quest3.tar.gz"]
+    sources = [HERE / "init", HERE / "image.py", HERE / "prebuilt" / "q3keep", HERE / "prebuilt" / "q3put", HERE / "prebuilt" / "picture", *(HERE / "prebuilt" / "kernel" / "storage").glob("*.ko"), part(PARTS, "Image-Quest3"), part(PARTS, "modules-Quest3.tar.gz")]
     return made.is_file() and made.stat().st_mtime > newest(sources)
 
 
 def image_3s_is_fresh():
     made = backup.IMAGE_3S
-    sources = [HERE / "init", HERE / "image.py", HERE / "prebuilt" / "q3keep", HERE / "prebuilt" / "picture", *(PARTS_3S / name for name in FILES_3S)]
+    sources = [HERE / "init", HERE / "image.py", HERE / "prebuilt" / "q3keep", HERE / "prebuilt" / "picture", *(part(PARTS_3S, name) for name in FILES_3S)]
     return made.is_file() and made.stat().st_mtime > newest(sources)
 
 
@@ -185,7 +185,7 @@ def get_parts(phone):
     if not known["address"]:
         raise Problem(f"The kernel and the graphics driver are not in {PARTS}, and no release is known to this version.")
     for name, checksum in known["files"].items():
-        if not (PARTS / name).is_file() or not same(PARTS / name, checksum):
+        if not part(PARTS, name).is_file() or not same(part(PARTS, name), checksum):
             phone.say(f"Downloading {name} ...")
             valve.save(f"{known['address']}/{name}", PARTS / name, phone.progress, checksum, phone.stop)
 
@@ -276,7 +276,9 @@ def wait_for_bootloader(phone, seconds):
 
 def start(phone):
     if not phone.confirm("The headset restarts into its bootloader, and SteamOS is loaded into its memory (fastboot boot).\n\n"
-                         "Nothing is written to the headset. A restart brings Quest OS back.\n\nStart SteamOS now?"):
+                         "Nothing is written to the headset. A restart brings Quest OS back.\n\n"
+                         + ("" if stage() else "If you already put SteamOS on this headset with another copy of this program, stop here and use that copy.\n\n") +
+                         "Start SteamOS now?"):
         raise valve.Stopped
     into_bootloader(phone)
     try:
@@ -295,7 +297,7 @@ def back_up(phone, *, destination=None):
     device = found.get("device", "eureka") if found else "eureka"
     quest3s = device == "panther"
     if quest3s:
-        if not all((PARTS_3S / name).is_file() for name in FILES_3S):
+        if not all(part(PARTS_3S, name).is_file() for name in FILES_3S):
             raise Problem(f"The Quest 3S's backup needs {' and '.join(FILES_3S)} in {PARTS_3S}.")
     elif not have_parts():
         raise Problem("Press Prepare first: the backup needs the kernel.")
