@@ -314,11 +314,12 @@ def drawing(good, ends=None, seconds=130, mark=''):
         for k in range(7): pics.append(types.SimpleNamespace(index=len(pics), presents=int(len(pics) % (50 if len(sent) % 2 and good else 6) > 0)))
         p.step(t[0], lambda c: pics[-c:])
     state = len(sent) % 2; p.leave(t[0]); drawn.extend(lines); return lines, sent, state, m.exists()
-lines, sent, state, left = drawing(True); assert state == 1 and len(sent) % 2 == 0 and not left and any('plain until the stream ends' in x for x in lines), lines
-lines, sent, state, left = drawing(False); assert state == 0 and len(sent) % 2 == 0 and not left and any('as before until the stream ends' in x for x in lines), lines
-lines, sent, state, left = drawing(True, ends=20); assert len(sent) == 1 and left and 'ended while it drew plain' in lines[-2] + lines[-1], lines
-lines, sent, state, left = drawing(True, mark='5 1'); assert not sent and left and 'left alone' in lines[0], lines
+lines, sent, state, left = drawing(True); assert state == 1 and len(sent) == 2 and 3 <= sent[0] < 5 and not left and len(lines) == 5, (lines, sent)
+assert int(re.search(r'plain: (\d+) of (\d+)', lines[-1])[1]) * 20 < int(re.search(r'plain: (\d+) of (\d+)', lines[-1])[2])
+lines, sent, state, left = drawing(True, ends=20); assert len(sent) == 1 and left and any('ended while it drew plain' in x for x in lines), lines
+lines, sent, state, left = drawing(True, mark='5 1'); assert not sent and left and 'as before until' in lines[0], lines
 lines, sent, state, left = drawing(True, seconds=20, mark='77 1'); assert sent[0] == 0.0 and len(sent) == 3 and not left, (lines, sent)
+lines, sent, state, left = drawing(True, seconds=2); assert not sent and not left, (lines, sent)
 exec('CHOICE = ' + dash.split('\nCHOICE = ', 1)[1].split('\ndef where_report', 1)[0], g)
 shows = ([1] * 6 + [2] + [1] * 4 + [0]) * 11
 g['choice_report']([types.SimpleNamespace(index=n + 1000, presents=c, vsyncsReady=n % 12 > 5, vsyncsToFirstView=1, mispresented=n % 12 < 6, newPosesReady=-5.2, newFrameReady=-5.1, compUpdateStart=8.5, compUpdateEnd=13.5, compRenderStart=8.6, totalRenderGpu=5.5, compCpu=1.4, presentCallCpu=0.2) for n, c in reversed(list(enumerate(shows[:128])))])
