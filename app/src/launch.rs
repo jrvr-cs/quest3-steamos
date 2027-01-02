@@ -1,0 +1,110 @@
+//! Hands off to this project's existing, working Quest 3 installer
+//! (`quest3/installer.py`) instead of reimplementing it here. This only ever
+//! launches that program as its own separate window; it does not drive its
+//! steps, parse its output, or touch the headset itself. That script only
+//! proceeds once its own "Back up Quest OS" step (and its own confirmations)
+//! have run, and it refuses any headset that is not a Quest 3.
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+const PYTHON_WINDOWS: &[&str] = &["python", "py", "python3"];
+const PYTHON_OTHER: &[&str] = &["python3", "python"];
+
+fn python_candidates() -> &'static [&'static str] {
+    if cfg!(windows) {
+        PYTHON_WINDOWS
+    } else {
+        PYTHON_OTHER
+    }
+}
+
+/// Directories this app might be running from, in the order worth trying;
+/// `quest3/installer.py` is looked for under each one.
+fn search_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Ok(cwd) = std::env::current_dir() {
+        dirs.push(cwd.clone());
+        dirs.push(cwd.join(".."));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            dirs.push(dir.to_path_buf());
+            dirs.push(dir.join(".."));
+            dirs.push(dir.join("..").join(".."));
+        }
+    }
+    // The checkout this binary was built from, as a last resort: this app
+    // is not meant to run detached from its repository.
+    dirs.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(".."));
+    dirs
+}
+
+/// Pure for testing: the first `quest3/installer.py` found under `dirs`.
+fn find_installer_in(dirs: &[PathBuf]) -> Option<PathBuf> {
+    dirs.iter()
+        .map(|dir| dir.join("quest3").join("installer.py"))
+        .find(|candidate| candidate.is_file())
+}
+
+fn find_installer() -> Option<PathBuf> {
+    find_installer_in(&search_dirs())
+}
+
+/// Starts `quest3/installer.py` as its own window. Returns an error message
+/// to show the user; never silently does nothing.
+pub fn open_quest3_installer() -> Result<(), String> {
+    let script = find_installer().ok_or_else(|| {
+        "Could not find quest3/installer.py next to this app. Run it directly: python3 quest3/installer.py".to_string()
+    })?;
+    let dir: &Path = script.parent().unwrap_or_else(|| Path::new("."));
+    let mut last_error = None;
+    for python in python_candidates() {
+        let mut command = Command::new(python);
+        command
+            .arg(&script)
+            .current_dir(dir)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        match command.spawn() {
+            Ok(_) => return Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                last_error = Some(format!("{python}: not found"));
+            }
+            Err(error) => return Err(format!("Could not start {python} {}: {error}", script.display())),
+        }
+    }
+    Err(format!(
+        "Could not find a Python to run {}: {}",
+        script.display(),
+        last_error.unwrap_or_else(|| "no Python executable found".into())
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_the_installer_under_the_first_matching_directory() {
+        let temp = std::env::temp_dir().join(format!(
+            "q3app-launch-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::SystemTime::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let quest3 = temp.join("quest3");
+        std::fs::create_dir_all(&quest3).unwrap();
+        let script = quest3.join("installer.py");
+        std::fs::write(&script, "# stub").unwrap();
+
+        let missing = temp.join("does-not-exist");
+        let found = find_installer_in(&[missing.clone(), temp.clone()]);
+        assert_eq!(found, Some(script));
+        assert_eq!(find_installer_in(&[missing]), None);
+
+        std::fs::remove_dir_all(&temp).ok();
+    }
+}

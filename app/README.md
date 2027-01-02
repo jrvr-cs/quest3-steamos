@@ -46,6 +46,14 @@ headset. Each shows a single placeholder line pointing to `quest3/` as this
 project's real, working installer instead. Nothing here downloads, assembles,
 or writes anything.
 
+For a Quest 3 specifically, the Installing page also has an "Open the Quest 3
+installer" button (`src/launch.rs`). It hands off to the existing,
+working `quest3/installer.py` by starting it as its own separate window —
+this app does not drive its steps, parse its output, or touch the headset
+itself. Use that program's own "Back up Quest OS" button first, before
+anything that writes to the headset. There is no such button for a Quest 3S:
+`quest3/installer.py` only supports the Quest 3.
+
 ## Run
 
 Requires Rust 1.95 or newer and the platform build tools. Linux additionally needs
@@ -99,6 +107,7 @@ between Windows and WSL. Run the app alongside the working ADB environment.
 | `src/adb.rs` | ADB inventory, selected-device root/bootloader-unlock checks and bounded server startup |
 | `src/connection.rs` | Background monitor, device selection and asynchronous root/bootloader checks |
 | `src/install.rs` | Planned install pipeline stages shown on the Installing page; describes, never runs |
+| `src/launch.rs` | Quest 3 only: starts `quest3/installer.py` as its own window |
 | `lang/en.json` | English strings; add `lang/<code>.json` to register a language |
 | `build.rs` | Validates catalogs and compiles strings and Slint into the binary |
 | `assets/fonts/` | Figtree and JetBrains Mono plus their original licenses |

@@ -645,6 +645,18 @@ export component Installing-page inherits Body {
         Label { text: "Planned pipeline — nothing downloaded or written yet"; font-weight: 600; color: Theme.dim; }
         Stage-rows { items: App.install-stages; }
     }
+    if App.live && App.model == "3" : VerticalLayout {
+        spacing: 8px;
+        Label { text: "Quest 3 installer"; font-weight: 600; color: Theme.dim; }
+        Label {
+            text: "This app does not drive the real installer's steps itself. Opening it starts its own window, with its own safety prompts — press its \"Back up Quest OS\" button first.";
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            alignment: start;
+            Button { text: "Open the Quest 3 installer"; clicked => { App.open-quest3-installer(); } }
+        }
+    }
     VerticalLayout {
         // (a window too low for the whole page goes without the tips; the details, opened, scroll as before)
         property <bool> room: root.height >= work.preferred-height + cable.preferred-height + tips.preferred-height + unplug.preferred-height + 48px + 4 * root.gap + root.top + 32px;
