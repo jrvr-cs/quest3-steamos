@@ -849,7 +849,39 @@ Next: the same start image once more, for longer. If the ping is 0.0 again, the 
 
 **New suspicion: SteamVR hears that its own picture is finished right at the start of the next refresh.** SteamVR waits for that message (`vkWaitForPresentKHR`). Our display layer sends it when the graphics chip has copied the picture, not when the picture is on the screen (`Q2VR_PWFLIP` 0, from the Quest 2 version). SteamVR hands over 10.9 ms after a refresh. In games and streams the copy mostly takes 2.6 to 3.3 ms, so the message comes at about 13.8 ms and the next refresh at 13.9. Chance then decides before or after, which would give the two states of the sixteenth try. Without a game the copy takes 6 to 8 ms and nothing is lost. But the graphics chip also runs slower without a game, and no game gives SteamVR pictures to lose, so this is not proof. One measurement (`steamos-own-20270101-181142`) has 19 lost pictures beside a copy time of 6.7 ms; the two were not measured at the same moment.
 
-**Built for the next try, not tried yet** (`image/src/layer/q3told.h`, `Told` in `q2vrdash`): during a stream the message comes as before, always 2 ms after the next refresh, or at once, 10 seconds each, four rounds, two minutes in all. The log counts the pictures not shown for each way and when the message came ("measured message"). Another way than today's is kept only if it loses less than half as many, then also for the headset's own games until SteamVR restarts. The layer has to be built on GitHub first.
+**Tried in `steamos-own-20270101-193029`: the moment of that message is not the cause.** During a stream it came as before, 2 ms after the next refresh, or at once, 10 seconds each, four rounds. Not shown: 406 of 2366 pictures as before (17.2 %), 385 of 2352 after the refresh (16.4 %), 462 of 2350 at once (19.7 %). The message did move, to 15.9 and to about 12 ms. The wearer saw it stutter all the time. The trial is taken out again, and the display layer built before it is back.
+
+**Frozen a few times in that stream, in Gorilla Tag: most likely the PC sent no new picture.** In the first half minute, while the game started, pictures were missing and repeated:
+
+| Seconds since SteamOS started | Time for 720 pictures (10.0 s is right) | Same as the one before |
+|---|---|---|
+| 121 to 132 | 10.73 s | 31 |
+| 132 to 143 | 10.38 s | 40 |
+| 143 to 153 | 10.03 s | 0 |
+| 153 to 163 | 10.19 s | 1 |
+| 183 to 193 | 10.12 s | 0 |
+| the other ten | 9.99 to 10.07 s | 0 to 2 |
+
+The PC's own count fits: 1006 pictures in 15 seconds at the game's start instead of 1080, 15 of them with the game too slow, later 1075, 1062, 1074, 1077 and then 1080 to 1082. No packet was lost. The headset showed no measured picture longer than 3 refreshes, but that covers only part of the later stream. Why the PC stood still, and whether these are the freezes the wearer saw, is open. The wearer says the whole picture froze.
+
+**A check that misses no stop** (`Stops` in `q2vrdash`). SteamVR keeps its last 128 pictures, 1.8 seconds. During a stream they are now read every half second, so every picture is looked at. The log gets a line "measured stop" with the time since the start of the stream when
+
+- a picture stays for 5 refreshes or more, or SteamVR starts none for more than 70 ms;
+- an old picture is shown again, or the head's position is lost, for 10 refreshes or more;
+- hardly any data comes from the PC, or the video chip hardly works, for a quarter of a second (bytes received on cable and Wi-Fi, and the chip's interrupts);
+- SteamVR does not answer the check itself for half a second.
+
+Once a minute "measured stops" says how many pictures were looked at and how many were missed, so silence means something. It does not see a picture that the PC repeats at full speed; the decoder bridge counts those (`show the same as the one before`). It changes nothing in the stream and needs no GitHub build. The video chip's interrupts carry `vidc` in their name on the headset: 162 to 176 a second.
+
+**Tried in `steamos-own-20270101-195637`: the freeze at the start of the game comes from the PC.** All 7805 pictures of the 107 s were looked at, none missed. After the first seconds of connecting it found:
+
+- At 6.8 s hardly any data for 0.79 s, and the same old picture again for 57 refreshes, which is 0.79 s too. At 8.7 s hardly any data for 0.51 s. In the 10 seconds around it 80 of 690 decoded pictures were the same as the one before.
+- In the same seconds SteamVR on the PC handed the picture over to Gorilla Tag (19:58:48 to 19:58:50 on the PC's clock, about 1 s ahead). The PC counted 906 pictures in those 15 seconds instead of 1080.
+- At 46.7 s an old picture again for 17 refreshes (0.24 s). Nothing else until the end.
+
+The motion sensors went on all the time and no packet was lost, so the headset only showed what it got. The wearer saw the picture stick to the head; why it was not held in place in the room is open. Nothing was changed on the PC. The short stutters, 10 to 20 % of the pictures not shown, are another matter and still open.
+
+In that log the check still called an old picture "the head stood still or was lost". Now it says which of the two it was.
 
 **Recordings are dark: the brightness curve was undone twice.** `q3view.frag` (test 45) turns the screens' picture into the picture for screenshots and recordings. It was written for a source without a curve of its own (`f44`, `B8G8R8A8_UNORM`, all logs up to 04:24). In `steamos-own-20270101-141553` the source is `f50`, `B8G8R8A8_SRGB`. The graphics chip then undoes the curve when it reads, and the shader did it again: dark colours get much darker, and colours shift. The display layer now prepares the step for both kinds and chooses by the source. Tried in `steamos-own-20270101-174135`: the recording went through the new step (`into 1920x1080 f43 as f43 from 3264x1744 f50 as f50`) and was still dark, so this was not the only cause.
 
@@ -865,7 +897,9 @@ Next: the same start image once more, for longer. If the ping is 0.0 again, the 
 - Why it is stretched: in VR Steam records with exactly its largest size. Its program takes 3840x2160 when `gamestream_enable_video_h265` is on and 1920x1200 when it is off. The height limit then cuts the height only. Off and 1080 together should give 1920x1080.
 - `quest3/steamos-recording` now sets both in Steam's `localconfig.vdf` before Steam starts (`GameRecording/VideoMaxHeight` 1080, `GameStream/EnableVideoH265` 0). It keeps what is set already and leaves the file alone when it does not look as expected. Once recordings were changed in Steam's menu the part it looks for is there. Needs no GitHub build. Tried in `steamos-own-20270101-182844`: Steam recorded 1920x1080 with 6000 kbit/s, the picture is not stretched, it plays smoothly and the sound is in sync.
 - The `Media` thread uses 57 to 58 % of a core with 1920x1080, before 81 to 86 %. The clip was 49 s long.
-- Open: in `steamos-own-20270101-184321` playback sped up at times. The recording has 878 pictures for 14.5 s, which is right. The battery was at 3 %, the hottest point at 89 to 92 degrees and the load at 17 to 19, so the player may have fallen behind and caught up. Not proven. `quest3/steamos-clips` now writes how long each picture of a recording lasts (`recording: pictures`): when they are even, the recording is fine and the player is the cause. Next try: `Maximum frame rate` 30 in Steam's recording settings.
+- Open: in `steamos-own-20270101-184321` playback sped up at times. The recording has 878 pictures for 14.5 s, which is right. The battery was at 3 %, the hottest point at 89 to 92 degrees and the load at 17 to 19, so the player may have fallen behind and caught up. Not proven. `quest3/steamos-clips` now writes how long each picture of a recording lasts (`recording: pictures`): when they are even, the recording is fine and the player is the cause.
+- Answer, from `steamos-own-20270101-193029`: the player is the cause. With 60 pictures a second the recording itself is even (505 pictures in 8.4 s, each 16 to 19 ms), yet playback sped up at times. With 30 (257 in 8.6 s, each 28 to 35 ms) it played well and did not speed up.
+- So `quest3/steamos-recording` now also sets 30 (`GameRecording/MaxFPS`), unless a value was chosen already. The name is from Steam's own library for Windows (`gamerecording_max_fps`); the headset's Steam uses it too: after 30 was chosen in its menu, `MaxFPS 30` was found in its file at the next start. Needs no GitHub build. The wearer wants 30 as the default. With 60 chosen again in `steamos-own-20270101-195637` playback slowed down, though that recording is even as well (259 pictures in 4.3 s, each 9 to 24 ms).
 - `steamos-status` now also writes the cores' speed and the cores and priority of the player's thread while Steam's pages are busy.
 - Quest1-SteamOS has no answer for this: its notes speak of recording only for Remote Play, which uses the same steps as our `recorder.so`.
 
