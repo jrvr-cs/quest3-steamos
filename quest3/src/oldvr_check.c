@@ -233,7 +233,7 @@ int main(void)
 	int event[1001] = { 9 };
 	CHECK(vrapi_PollEvent(event) == 0 && event[0] == VISIBLE);
 	CHECK(vrapi_PollEvent(event) == 0 && event[0] == FOCUSED);
-	CHECK(vrapi_PollEvent(event) == 0 && event[0] == NONE);
+	CHECK(vrapi_PollEvent(event) == NO_EVENT && event[0] == NONE);
 
 	ChainInfo info = { GL_RGBA8, 64, 32, 1, 1, 2, 3, 0, 1 };
 	Chain *chain = vrapi_CreateTextureSwapChain4(&info);

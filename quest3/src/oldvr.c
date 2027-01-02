@@ -807,9 +807,10 @@ API int vrapi_PollEvent(int *out)
 	if (!out) return BAD_PARAMETER;
 	enter();
 	follow();
-	*out = vr.event_put != vr.event_taken ? vr.events[vr.event_taken++ % 32] : NONE;
+	bool any = vr.event_put != vr.event_taken;
+	*out = any ? vr.events[vr.event_taken++ % 32] : NONE;
 	leave();
-	return OK;
+	return any ? OK : NO_EVENT;
 }
 
 API int vrapi_GetBoundaryGeometry(void *ovr, uint32_t room, uint32_t *count, Vec3 *out)

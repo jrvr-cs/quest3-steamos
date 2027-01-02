@@ -28,7 +28,7 @@ typedef struct { int space; uint8_t gap[4]; } Colour;
 SIZE(Pose, 28); SIZE(Body, 96); SIZE(Tracking, 104); SIZE(Tracking2, 360); SIZE(InitParms, 48); SIZE(ModeParms, 56);
 SIZE(ChainInfo, 48); SIZE(Layer, 40); SIZE(Projection, 328); SIZE(Submit, 48);
 
-enum { OK = 0, NOT_READY = -1053, BAD_PARAMETER = -1005, NO_DEVICE = -1051, NOT_DONE = -1052, NO_BOUNDARY = 1001 };
+enum { OK = 0, NOT_READY = -1053, BAD_PARAMETER = -1005, NO_DEVICE = -1051, NOT_DONE = -1052, NO_BOUNDARY = 1001, NO_EVENT = 1002 };
 enum { TURN_TRACKED = 1, PLACE_TRACKED = 2, TURN_VALID = 4, PLACE_VALID = 8, CONNECTED = 128 };
 enum { NONE, VISIBLE = 2, HIDDEN, FOCUSED, UNFOCUSED };
 enum { REMOTE = 4 };
