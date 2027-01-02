@@ -308,6 +308,26 @@ exec('CHOICE = ' + dash.split('\nCHOICE = ', 1)[1].split('\ndef where_report', 1
 shows = ([1] * 6 + [2] + [1] * 4 + [0]) * 11
 g['choice_report']([types.SimpleNamespace(index=n + 1000, presents=c, vsyncsReady=n % 12 > 5, vsyncsToFirstView=1, mispresented=n % 12 < 6, newPosesReady=-5.2, newFrameReady=-5.1, compUpdateStart=8.5, compUpdateEnd=13.5, compRenderStart=8.6, totalRenderGpu=5.5, compCpu=1.4, presentCallCpu=0.2) for n, c in reversed(list(enumerate(shows[:128])))])
 assert said[0].startswith('measured choice, shown/planned/seen/wrong: 1000 1011 1011') and [x.split(':')[0] for x in said[1:-1]] == ['measured choice, planned 0 steady', 'measured choice, planned 1 steady', 'measured choice, planned 1 then one left out', 'measured choice, planned 1 then twice'], said
+class Glasses:
+    def __init__(s, lost): s.lost, s.at, s.all = lost, 0, []
+    def read(s, n): return s.all[-n:]
+def trial(lost):
+    import mmap, tempfile
+    with tempfile.TemporaryDirectory() as at:
+        path = at + '/told'; open(path, 'wb').write(bytes(4096)); g.update(mmap=mmap, struct=struct)
+        t, glasses, out = g['Told'](path), Glasses(lost), []
+        for now in range(140):
+            for _ in range(72):
+                glasses.at += 1; kind = struct.unpack_from('<Q', t.mem, 0)[0] if t.mem else 0
+                glasses.all.append(types.SimpleNamespace(index=glasses.at, presents=0 if glasses.at % 100 < lost[kind] else 1))
+                if t.mem: struct.pack_into('<4Q', t.mem, 8, *[a + b for a, b in zip(t.counts(), (1, kind == 2, kind == 0, 13900))])
+            t.step(now, glasses.read, out.append)
+        kind = struct.unpack_from('<Q', t.mem, 0)[0]; t.leave(); still = struct.unpack_from('<Q', t.mem, 0)[0]; t.mem.close()
+        return kind, still, out
+for lost, kept in (((16, 1, 15), 1), ((16, 15, 0), 2), ((16, 14, 17), 0), ((0, 0, 0), 0)):
+    kind, still, out = trial(lost); assert kind == still == kept, (lost, kind, still, out)
+    assert sum('all together' in x for x in out) == 1 and len(out) >= 13, out
+    said += out
 words = re.search(r'grep -a "(frame timing[^"]*)" "\$file" \| tail', (R.parent.parent / 'quest3/steamos-status').read_text(encoding='utf-8'))[1].split('\\|')
 def refreshes(at):
     g['refreshes'].__init__(); k = len(said)

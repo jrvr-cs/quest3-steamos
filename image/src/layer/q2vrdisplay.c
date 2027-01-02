@@ -1779,6 +1779,20 @@ static VKAPI_ATTR VkResult VKAPI_CALL q_AcquireNextImage2KHR(VkDevice dv, const 
 	return r;
 }
 static void hand_present(void);
+#include "q3told.h"
+static struct told *g_told;
+static volatile uint64_t g_told_tick, g_told_id;
+static int g_told_tried;
+static void told_open(void)
+{
+	if (g_told_tried) return;
+	g_told_tried = 1;
+	int fd = open(TOLD_PATH, Q_O_RDWR | Q_O_CREAT | Q_O_CLOEXEC, 0666);
+	if (fd < 0) { qlog("told: cannot open %s", TOLD_PATH); return; }
+	void *m = ftruncate(fd, 4096) ? (void *)-1 : mmap(0, 4096, 3, 1, fd, 0);
+	close(fd);
+	if (m != (void *)-1) { g_told = m; g_told->kind = TOLD_AS_BEFORE; }
+}
 static VKAPI_ATTR VkResult VKAPI_CALL q_QueuePresentKHR(VkQueue q, const VkPresentInfoKHR *pi)
 {
 	struct dev *d = dev_of(q);
@@ -1789,6 +1803,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL q_QueuePresentKHR(VkQueue q, const VkPrese
 		if (g_pi_last) { uint64_t r = (t - g_pi_last + g_panel_P / 2) / g_panel_P; g_pi_hist[r > 5 ? 5 : r]++; }
 		g_pi_last = t; if (g_tick_ns && t > g_tick_ns) { g_phase_sum += t - g_tick_ns; g_phase_n++; } }
 	hand_present();
+	told_open();
+	g_told_tick = g_tick_ns;
 	VkResult res = VK_SUCCESS;
 	const VkPresentIdKHR *pid = 0;
 	for (const VkBaseInStructure *b = pi->pNext; b; b = b->pNext) if (b->sType == VK_STRUCTURE_TYPE_PRESENT_ID_KHR) pid = (const VkPresentIdKHR *)b;
@@ -1826,7 +1842,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL q_QueuePresentKHR(VkQueue q, const VkPrese
 			if (r == VK_SUCCESS) {
 				pthread_mutex_lock(&c->lock);
 				c->state[i] = 2; c->q[c->qt % (MAXIMG * 2)] = (int)i; c->qk[c->qt % (MAXIMG * 2)] = kk; c->qr[c->qt % (MAXIMG * 2)] = 0; c->presents++;
-				c->qid[c->qt % (MAXIMG * 2)] = (pid && pid->pPresentIds && k < pid->swapchainCount) ? pid->pPresentIds[k] : 0; c->qt++;
+				c->qid[c->qt % (MAXIMG * 2)] = (pid && pid->pPresentIds && k < pid->swapchainCount) ? pid->pPresentIds[k] : 0; g_told_id = c->qid[c->qt % (MAXIMG * 2)]; c->qt++;
 				pthread_cond_broadcast(&c->cond);
 				pthread_mutex_unlock(&c->lock);
 			}
@@ -3070,14 +3086,18 @@ static VKAPI_ATTR VkResult VKAPI_CALL q_WaitForPresentKHR(VkDevice dv, VkSwapcha
 	struct dev *d = dev_of(dv); struct swapchain *c = sc_of(s);
 	if (!c) return d->WaitForPresentKHR ? d->WaitForPresentKHR(dv, s, id, timeout) : VK_SUCCESS;
 	uint64_t deadline = timeout == UINT64_MAX ? UINT64_MAX : now_ns() + timeout;
+	uint64_t kind = told_kind(g_told);
 	pthread_mutex_lock(&c->lock);
 	if (id > c->want_id) c->want_id = id;
-	while (c->done_id < id && !c->dead) {
+	while (c->done_id < id && !(kind == TOLD_AT_ONCE && g_told_id >= id) && !c->dead) {
 		if (deadline != UINT64_MAX && now_ns() >= deadline) { c->wait_timeouts++; pthread_mutex_unlock(&c->lock); return VK_TIMEOUT; }
 		struct qtimespec ts; clock_gettime(Q_CLOCK_REALTIME, &ts); ts.tv_nsec += 5000000; if (ts.tv_nsec >= 1000000000) { ts.tv_sec++; ts.tv_nsec -= 1000000000; }
 		pthread_cond_timedwait(&c->cond, &c->lock, &ts);
 	}
 	pthread_mutex_unlock(&c->lock);
+	uint64_t refresh = g_told_tick, hold = told_hold(kind, now_ns(), refresh, g_panel_P, deadline);
+	if (hold) sleep_ns(hold);
+	told_note(g_told, now_ns(), refresh, g_panel_P);
 	return VK_SUCCESS;
 }
 static VKAPI_ATTR VkResult VKAPI_CALL q_GetSwapchainStatusKHR(VkDevice dv, VkSwapchainKHR s)

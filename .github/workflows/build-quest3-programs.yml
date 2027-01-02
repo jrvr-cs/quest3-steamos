@@ -72,6 +72,8 @@ jobs:
         run: |
           clang -g -Wall -fsanitize=address,undefined quest3/src/handover_check.c -o /tmp/handover
           /tmp/handover
+          clang -g -Wall -fsanitize=address,undefined quest3/src/told_check.c -o /tmp/told
+          /tmp/told
           clang -w -Iimage/src/layer -I/tmp/vkh/include tools/test_layer_sync.c -lpthread -o /tmp/sync
           /tmp/sync
       - name: A game's pictures are stored the way SteamVR stores them
