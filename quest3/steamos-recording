@@ -4,7 +4,7 @@ import pathlib
 import re
 import sys
 
-WANTED = (("GameRecording", "VideoMaxHeight", "1080"), ("GameStream", "EnableVideoH265", "0"))
+WANTED = (("GameRecording", "VideoMaxHeight", "1080"), ("GameRecording", "MaxFPS", "30"), ("GameStream", "EnableVideoH265", "0"))
 PAIR = re.compile(r'^\s*"((?:[^"\\]|\\.)*)"(?:\s+"((?:[^"\\]|\\.)*)")?\s*$')
 
 

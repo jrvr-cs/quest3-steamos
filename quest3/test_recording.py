@@ -16,13 +16,13 @@ FILE = '"UserLocalConfigStore"\n{\n\t"friends"\n\t{\n\t\t"PersonaName"\t\t"A \\"
 class Recording(unittest.TestCase):
     def test_the_missing_switch_is_added_and_the_rest_stays(self):
         new, told = recording.fitted(FILE)
-        self.assertEqual(told, "VideoMaxHeight 1080, EnableVideoH265 0 now")
-        self.assertEqual(new, FILE[:-2] + '\t"GameStream"\n\t{\n\t\t"EnableVideoH265"\t\t"0"\n\t}\n}\n')
-        self.assertEqual(recording.fitted(new), (new, "VideoMaxHeight 1080, EnableVideoH265 0"))
+        self.assertEqual(told, "VideoMaxHeight 1080, MaxFPS 30 now, EnableVideoH265 0 now")
+        self.assertEqual(new, FILE.replace('"1080"\n', '"1080"\n\t\t"MaxFPS"\t\t"30"\n')[:-2] + '\t"GameStream"\n\t{\n\t\t"EnableVideoH265"\t\t"0"\n\t}\n}\n')
+        self.assertEqual(recording.fitted(new), (new, "VideoMaxHeight 1080, MaxFPS 30, EnableVideoH265 0"))
 
     def test_an_own_choice_is_kept(self):
-        own = FILE.replace('"1080"', '"720"').replace('\t"apps"', '\t"gamestream"\n\t{\n\t\t"EnableVideoH265"\t\t"1"\n\t}\n\t"apps"')
-        self.assertEqual(recording.fitted(own), (own, "VideoMaxHeight 720, EnableVideoH265 1"))
+        own = FILE.replace('"1080"', '"720"\n\t\t"MaxFPS"\t\t"60"').replace('\t"apps"', '\t"gamestream"\n\t{\n\t\t"EnableVideoH265"\t\t"1"\n\t}\n\t"apps"')
+        self.assertEqual(recording.fitted(own), (own, "VideoMaxHeight 720, MaxFPS 60, EnableVideoH265 1"))
 
     def test_an_unknown_file_is_left_alone(self):
         for text in ("", "garbage", FILE[:-3], FILE.replace("GameRecording", "Other"), FILE + "}\n", FILE.replace("UserLocal", "Install")):
@@ -38,7 +38,7 @@ class Recording(unittest.TestCase):
             recording.main(root)
             self.assertEqual(file.read_bytes(), recording.fitted(FILE)[0].encode("utf-8", "surrogateescape"))
             self.assertEqual([f.name for f in file.parent.iterdir()], ["localconfig.vdf"])
-        self.assertEqual(said.getvalue(), "Steam has no settings yet\nrecordings: VideoMaxHeight 1080, EnableVideoH265 0 now\n")
+        self.assertEqual(said.getvalue(), "Steam has no settings yet\nrecordings: VideoMaxHeight 1080, MaxFPS 30 now, EnableVideoH265 0 now\n")
 
     def test_it_runs_before_steam_starts(self):
         self.assertIn("cp /etc/quest3-recording $NR/opt/quest3/quest3-recording", (HERE / "steamos-root").read_text(encoding="utf-8"))
