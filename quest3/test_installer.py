@@ -101,11 +101,11 @@ class InstallerTest(unittest.TestCase):
             waits.assert_called_once()
 
     def test_parts(self):
-        with mock.patch.object(setup, "PARTS", self.folder), mock.patch.object(setup, "pins", lambda: {"address": "https://x", "files": {"Image": hashlib.sha256(b"kernel").hexdigest()}}):
+        with mock.patch.object(setup, "PARTS", self.folder), mock.patch.object(setup, "pins", lambda: {"address": "https://x", "files": {"Image-Quest3": hashlib.sha256(b"kernel").hexdigest()}}):
             self.assertFalse(setup.have_parts())
-            (self.folder / "Image").write_bytes(b"old")
+            (self.folder / "Image-Quest3").write_bytes(b"old")
             self.assertFalse(setup.have_parts())
-            (self.folder / "Image").write_bytes(b"kernel")
+            (self.folder / "Image-Quest3").write_bytes(b"kernel")
             self.assertTrue(setup.have_parts() and setup.have_parts())
 
     def test_no_start_without_a_yes(self):

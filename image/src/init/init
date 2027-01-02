@@ -1258,7 +1258,7 @@ if [ -e /opt/q2gl/lib/libGLX_mesa.so.0 ] && [ "$(echo "$CMD" | grep -c q2_gl=0)"
   GLENV="LD_LIBRARY_PATH=/opt/q2gl/lib LIBGL_DRIVERS_PATH=/opt/q2gl/lib/dri __EGL_VENDOR_LIBRARY_DIRS=/opt/q2gl/share/glvnd/egl_vendor.d LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe"
   L "using /opt/q2gl Mesa: $(ls /opt/q2gl/lib | grep -E 'gallium|GLX_mesa' | tr '\n' ' ')"
 else
-  L "no /opt/q2gl Mesa (write q2gl.tar.gz with pack_blob.py --at 14); stock Mesa has no software GL"
+  L "no /opt/q2gl Mesa (write q2gl-Quest3.tar.gz with pack_blob.py --at 14); stock Mesa has no software GL"
 fi
 # the GPU node is root-only (crw-------) by default: let normal users (Steam runs as steamos) use the Adreno
 chmod 666 /dev/kgsl-3d0 2>/dev/null
@@ -7506,7 +7506,7 @@ unpack() {  # $1 = offset in GiB, $2 = destination
   echo "$SHA" > $DEST/.sha; rm -f /tmp/q2blob.tgz
   L "done $DEST: $(find $DEST -type f | wc -l) files, $(du -sm $DEST | cut -f1) MiB"
 }
-if [ "$ONLY" = gl ]; then unpack 14 /opt/q2gl; exit 0; fi   # 14 GiB (pack_blob.py q2gl.tar.gz --at 14) -> /opt/q2gl: our own Mesa
+if [ "$ONLY" = gl ]; then unpack 14 /opt/q2gl; exit 0; fi   # 14 GiB (pack_blob.py q2gl-Quest3.tar.gz --at 14) -> /opt/q2gl: our own Mesa
 unpack 12 /opt/q2android
 unpack 13 /opt/q2src
 unpack 14 /opt/q2gl

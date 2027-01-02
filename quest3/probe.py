@@ -1,5 +1,6 @@
 import argparse
 import datetime
+import os
 import pathlib
 import platform
 import re
@@ -66,6 +67,13 @@ class Report:
 
 
 def locate(program):
+    if program == "adb" and os.environ.get("Q3S_ADB"):
+        return os.environ["Q3S_ADB"]
+    if getattr(sys, "frozen", False):
+        tools = pathlib.Path(sys.executable).resolve().parent / "platform-tools"
+        bundled = tools / (program + (".exe" if sys.platform == "win32" else ""))
+        if bundled.is_file():
+            return str(bundled)
     for folder in (HERE / "platform-tools", PLATFORM_TOOLS):
         for name in (f"{program}.exe", program):
             if (folder / name).is_file():
@@ -87,7 +95,11 @@ def ask(program, *words, seconds=45):
 
 def attached(program, state):
     pairs = (line.split()[:2] for line in ask(program, "devices").splitlines() if len(line.split()) >= 2)
-    return [serial for serial, found in pairs if found == state]
+    devices = [serial for serial, found in pairs if found == state]
+    expected = os.environ.get("Q3S_SELECTED_SERIAL")
+    if expected and state in ("device", "fastboot") and devices and devices != [expected]:
+        raise ValueError("Connect only the selected headset and check its connection again.")
+    return devices
 
 
 def quest_os(adb, report):

@@ -1,3 +1,8 @@
+from pathlib import Path
+
+# The native package sets this before loading the installer modules.
+DATA = Path(__file__).resolve().parent
+
 ON_DISK, IN_MEMORY = b"/var/lib/q2/", b"/run/q3set//"
 
 

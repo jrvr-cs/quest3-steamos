@@ -102,9 +102,9 @@ jobs:
         run: |
           python3 quest3/check_kernel.py modules stage out/modules.builtin
           mkdir result
-          cp out/arch/arm64/boot/Image result/
-          tar -C stage -czf result/modules.tar.gz lib
-          cp out/include/config/kernel.release result/release.txt
+          cp out/arch/arm64/boot/Image result/Image-Quest3
+          tar -C stage -czf result/modules-Quest3.tar.gz lib
+          cp out/include/config/kernel.release result/release-Quest3.txt
           (cd result && sha256sum * | tee SHA256SUMS)
 
       - uses: actions/upload-artifact@v4

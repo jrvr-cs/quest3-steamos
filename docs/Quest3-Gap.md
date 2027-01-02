@@ -43,7 +43,7 @@ The work is in five places: two panels instead of one, the lenses, the sound pat
 | Part | Quest 2 | Quest 3S, the one to build on |
 | --- | --- | --- |
 | Kernel | Meta 4.19, `config/kernel.config`, `patches/oculus-*`, `patches/q2-*` | Meta 5.10.252, `config/quest3s-kernel.config` + `ramonly`, `steamos`, `quest3s` fragments, `patches/q3s-*` |
-| Kernel build | `build-steamos.yml`, `image/build.sh` | `.github/workflows/build-quest3s-kernel.yml`, clang r450784e, gives `Image` and `q3smodules.tar.gz` |
+| Kernel build | `build-steamos.yml`, `image/build.sh` | `.github/workflows/build-quest3s-kernel.yml`, clang r450784e, gives `Image-Quest3S` and `q3smodules-Quest3S.tar.gz` |
 | Device tree | In the boot image, patched by `tools/patch_dtb.py` | In the headset's own `vendor_boot`. Not built and not changed |
 | Boot image | Header v2, 80 MiB | Header v4, made by `quest3s/pack_ramtest.py` |
 | First program | `image/src/init/init` | `quest3s/init-ramtest`, which then starts the same `image/src/init/init` |

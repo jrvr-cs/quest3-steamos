@@ -3,7 +3,7 @@ name: build-quest3s-kernel
 # Quest 3S (panther): Meta's 5.10 kernel with the options SteamOS needs, plus all of its drivers (GPU, display, camera,
 # sound, Wi-Fi, SyncBoss, ...) from the same tree. The stock kernel has no devtmpfs, user or PID namespaces, SysV IPC,
 # file handles or btrfs, so systemd can't start on it.
-# Result: artifact "quest3s-kernel" -> Image, q3smodules.tar.gz (lib/modules/<release>/...)
+# Result: artifact "quest3s-kernel" -> Image-Quest3S, q3smodules-Quest3S.tar.gz (lib/modules/<release>/...)
 
 on:
   workflow_dispatch:
@@ -103,9 +103,9 @@ jobs:
           ls -l ../out/arch/arm64/boot/Image
           make $MAKEVARS O=../out INSTALL_MOD_PATH="$GITHUB_WORKSPACE/modstage" INSTALL_MOD_STRIP=1 modules_install > /dev/null
           rm -f ../modstage/lib/modules/*/build ../modstage/lib/modules/*/source
-          cp ../out/arch/arm64/boot/Image ..
-          tar -C ../modstage -czf ../q3smodules.tar.gz lib
-          echo "release $(cat ../out/include/config/kernel.release)"; ls -l ../q3smodules.tar.gz
+          cp ../out/arch/arm64/boot/Image ../Image-Quest3S
+          tar -C ../modstage -czf ../q3smodules-Quest3S.tar.gz lib
+          echo "release $(cat ../out/include/config/kernel.release)"; ls -l ../q3smodules-Quest3S.tar.gz
 
       - name: Every driver the stock system loads is there
         shell: bash
@@ -122,8 +122,8 @@ jobs:
         with:
           name: quest3s-kernel
           path: |
-            Image
-            q3smodules.tar.gz
+            Image-Quest3S
+            q3smodules-Quest3S.tar.gz
           if-no-files-found: error
 
       - uses: actions/upload-artifact@v4

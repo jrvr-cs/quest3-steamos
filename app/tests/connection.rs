@@ -2,7 +2,7 @@ use q3app::{
     adb, connection, gui,
     ui::{App, Headset, Page},
 };
-use slint::{ComponentHandle, Model};
+use slint::ComponentHandle;
 
 fn snapshot(text: &str) -> adb::Snapshot {
     adb::Snapshot {
@@ -46,7 +46,7 @@ fn live_states_selection_disconnect_and_operation_boundaries() {
     assert!(!app.get_checks_blocked());
     assert!(
         app.get_checks_ok(),
-        "root access and an unlocked bootloader let the user continue to the planned pipeline"
+        "root access and an unlocked bootloader let the user continue to setup"
     );
     assert!(
         state.next(&ui).is_none(),
@@ -55,16 +55,16 @@ fn live_states_selection_disconnect_and_operation_boundaries() {
     assert_eq!(
         gui::current(&ui),
         Page::Installing,
-        "continuing past a ready device shows the planned pipeline, not a running install"
+        "continuing past a ready device shows setup, not a running install"
     );
     assert!(
-        app.get_install_stages().row_count() > 0,
-        "the planned pipeline lists its stages"
+        !app.get_can_boot() && !app.get_can_backup(),
+        "wait for capabilities"
     );
     assert_eq!(
         app.get_model(),
         "3S",
-        "a Quest 3S must not show the real Quest 3 installer's launch button"
+        "a Quest 3S gets the backup-only card"
     );
     app.invoke_back();
     assert_eq!(gui::current(&ui), Page::Checks);
@@ -86,7 +86,7 @@ fn live_states_selection_disconnect_and_operation_boundaries() {
     assert!(app.get_checks_blocked());
     assert!(!app.get_checks_busy());
     let stale = state.begin_device_check(&ui).unwrap();
-    // Backup/install itself remains unimplemented, unlike reaching the planned pipeline above.
+    // Direct navigation must never bypass the checks.
     app.invoke_go(Page::Backup);
     app.invoke_install();
     assert_eq!(gui::current(&ui), Page::Checks);

@@ -4,7 +4,7 @@ import { Title-bar, Steps, Tabs, Settings, Cancel-asks } from "bars.slint";
 import { ScrollView, AboutSlint } from "std-widgets.slint";
 import { Label, Part, Select, Button } from "widgets.slint";
 import { App-update-page, Welcome-page, Driver-page, Connect-page, Choose-page, Wrong-page, Checks-page, Locked-page, Backup-page,
-    Backing-up-page, Backup-stopped-page, Meta-offer-page, Meta-updating-page, Meta-stopped-page, Pads-page, Confirm-page, Installing-page, Stopped-page, Done-page, Operation-page } from "setup.slint";
+    Backing-up-page, Backup-stopped-page, Meta-offer-page, Meta-updating-page, Meta-stopped-page, Pads-page, Confirm-page, Live-setup, Installing-page, Stopped-page, Done-page, Operation-page } from "setup.slint";
 import { Headset-page, Update-page, Help-page, Dead-page, Horizon-page, Keep-page, Restore-page, Saves-page } from "headset.slint";
 import { T } from "@strings";
 export { App, Page, Headset, Stop, Device, CheckLine, Choice, Known, Pad, Part, Theme, Look, T }
@@ -27,7 +27,8 @@ component View inherits Rectangle {
     if page == Page.meta-stopped : Meta-stopped-page { }
     if page == Page.pads : Pads-page { }
     if page == Page.confirm : Confirm-page { }
-    if page == Page.installing : Installing-page { }
+    if page == Page.installing && !App.live : Installing-page { }
+    if page == Page.installing && App.live : Live-setup { }
     if page == Page.stopped : Stopped-page { }
     if page == Page.done : Done-page { }
     if page == Page.headset : Headset-page { }

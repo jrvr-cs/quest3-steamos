@@ -16,7 +16,7 @@ Imported material:
 
 Local changes:
 - Quest3-SteamOS branding and explicit preview copy, detecting both Quest 3 and Quest 3S
-  (this repository targets the Quest 3 only; Quest 3S detection is for reference).
+  (the Quest 3S is for developers only).
 - Page picker and license dialog with Slint's AboutSlint attribution widget.
 - All shared animation durations honor the reduced-motion preference.
 - English is the initial catalogue; build-time discovery and English fallback are retained.
@@ -27,12 +27,9 @@ Local changes:
 - Root and bootloader-unlock checks each read one fixed, read-only shell command
   (`su -c id`, `getprop ro.boot.flash.locked`); no firmware-build allowlist.
 - Normal launches use live detection; --preview retains the sample-data gallery.
-- Native desktop packaging; no embedded adb, fastboot, or installer payload.
-- No install pipeline is defined yet (src/install.rs); the Installing page only shows a
-  placeholder saying so and points to quest3/ for this project's actual, working installer.
+- Native desktop packaging includes Android platform-tools and this project's
+  Python backend for setup, backup and Quest 3 RAM boot.
 
-No original installer execution engine, arbitrary device commands, proprietary headset photo,
-boot animation, audio, game artwork, or firmware is imported. Existing project
-scripts are separate from this UI shell. The app detects Android/ADB connections but is not
-an operational installer or evidence that SteamOS runs on Quest 3 or Quest 3S hardware.
-This app cannot install SteamOS; quest3/ has this project's working installer.
+The original Quest1 installer engine, proprietary headset photo, boot animation,
+audio, game artwork and firmware are excluded. The app does not perform a
+permanent installation or restore backups.

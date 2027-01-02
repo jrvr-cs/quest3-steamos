@@ -141,7 +141,7 @@ class SteamosTest(unittest.TestCase):
         self.assertEqual((root / "opt/q2gl/lib/a.so").read_text(), "two")
         self.assertEqual({path.name for path in (units / "multi-user.target.wants").iterdir()}, {"q3s-autosleep.service", "q3s-desktop.service", "q3s-kmsd.service", "q3s-remote.service", "q3s-vr.service", "q3s-vraffinity.service", "q3s-wear.service", "quest3-wifi.service", "quest3-tracking.service", "quest3-sound.service", "quest3-bluetooth.service", "quest3-power.service", "quest3-auto.service", "quest3-page.service", "quest3-page-ask.path", "quest3-record.service"})
         self.assertEqual({path.name for path in (root / "opt/quest3/modules").iterdir()}, {"wlan.ko", "quest3.wifi", "quest3.tracking", "quest3.sound", "quest3.video"})
-        self.assertTrue(all((root / name).is_file() for name in ("usr/bin/record", "opt/quest3/recorder.so", "opt/quest3/recorder-check", "usr/bin/stream", "opt/quest3/video", "opt/quest3/stream-env", "opt/quest3/stream-bin/vrdevice_path", "opt/quest3/decoder.so", "opt/quest3/decoder-check")))
+        self.assertTrue(all((root / name).is_file() for name in ("usr/bin/record", "opt/quest3/quest3-clips", "opt/quest3/quest3-recording", "opt/quest3/stream-watch", "opt/quest3/recorder.so", "opt/quest3/recorder-check", "usr/bin/stream", "opt/quest3/video", "opt/quest3/stream-env", "opt/quest3/stream-bin/vrdevice_path", "opt/quest3/decoder.so", "opt/quest3/decoder-check")))
         self.assertEqual((root / "var/lib/q3s/cefmode").read_text(), "cpu\n")
         self.assertEqual((root / "var/lib/q3s/vrasync").read_text(), "1\n")
         self.assertEqual([(root / "var/lib/q3s" / name).read_text() for name in ("photonms", "predict", "meta_eye_offset")], ["25\n", "100\n", "0 0 0\n"])

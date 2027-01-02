@@ -4,8 +4,8 @@ import subprocess
 import sys
 
 import probe
+from paths import DATA
 
-HERE = pathlib.Path(__file__).resolve().parent
 SOURCES = [
     ("/vendor/firmware", "", re.compile(r"a740v3_(sqe\.fw|zap\.(b\d\d|mdt|mbn|elf))|gmu_gen70200\.bin")),
     ("/vendor/firmware/qca6490", "qca6490", re.compile(r"(amss|amss20|m3|regdb)\.bin|bdwlang?\.elf|eureka_pvt1\.\d_bdwlang?\.elf")),
@@ -29,7 +29,7 @@ def main():
         return "This is not a Quest 3."
     copied = set()
     for source, folder, wanted in SOURCES:
-        target = HERE / "firmware" / folder
+        target = DATA / "firmware" / folder
         target.mkdir(parents=True, exist_ok=True)
         for name in shell(f"ls {source}").split():
             if name == PRIVATE or not wanted.fullmatch(name):
@@ -46,7 +46,7 @@ def main():
     missing = NEEDED - copied
     if missing:
         return f"Not on this headset: {', '.join(sorted(missing))}\nWhat is there: {shell('ls -L /vendor/firmware/qca6490 /vendor/firmware/wlan/qca_cld')}"
-    print(f"{len(copied)} files for graphics, Wi-Fi and Bluetooth copied to {HERE / 'firmware'}. They belong to Qualcomm and Meta: keep the folder to yourself.")
+    print(f"{len(copied)} files for graphics, Wi-Fi and Bluetooth copied to {DATA / 'firmware'}. They belong to Qualcomm and Meta: keep the folder to yourself.")
     return 0
 
 

@@ -22,9 +22,9 @@ def kernel_parts(folder, extra=(), guard=image.GUARD):
     kernel[56:60] = b"ARMd"
     title = b"Linux version " + version.encode() + b" test"
     kernel[100:100 + len(title)] = title
-    (folder / "Image").write_bytes(kernel)
+    (folder / "Image-Quest3").write_bytes(kernel)
     names = sorted((image.words("quest3-modules.txt") - image.words("quest3-left-out.txt")) | set(extra))
-    with tarfile.open(folder / "modules.tar.gz", "w:gz") as archive:
+    with tarfile.open(folder / "modules-Quest3.tar.gz", "w:gz") as archive:
         def add(name, data):
             item = tarfile.TarInfo(f"lib/modules/{version}/{name}")
             item.size = len(data)
@@ -33,7 +33,40 @@ def kernel_parts(folder, extra=(), guard=image.GUARD):
             add(f"kernel/{name}.ko", b"vermagic=" + version.encode() + b" SMP\0" + (guard if image.plain(name) in image.GUARDED else b""))
         lines = [f"kernel/{name}.ko:" + (" kernel/mem_buf.ko kernel/gh_msgq.ko" if name == "msm_drm" else "") for name in names]
         add("modules.dep", "\n".join(lines).encode())
-    return folder / "Image", folder / "modules.tar.gz"
+    return folder / "Image-Quest3", folder / "modules-Quest3.tar.gz"
+
+
+class Quest3SBackup(unittest.TestCase):
+    def test_the_image_has_its_storage_drivers_and_starts_only_on_a_3s(self):
+        with tempfile.TemporaryDirectory() as temp:
+            folder = pathlib.Path(temp)
+            kernel, _ = kernel_parts(folder)
+            version, guard = "5.10.252-test", image.GUARD
+            names = sorted(image.words("quest3s-modules.txt") | set(image.STORAGE))
+            with tarfile.open(folder / "m.tar.gz", "w:gz") as archive:
+                def add(name, data):
+                    item = tarfile.TarInfo(f"lib/modules/{version}/{name}")
+                    item.size = len(data)
+                    archive.addfile(item, io.BytesIO(data))
+                for name in names:
+                    add(f"kernel/{name}.ko", b"vermagic=" + version.encode() + b" SMP\0" + (guard if image.plain(name) in image.GUARDED else b""))
+                add("modules.dep", "\n".join(f"kernel/{name}.ko:" for name in names).encode())
+            made, order = image.build(kernel, folder / "m.tar.gz", quest3s=True)
+        self.assertFalse([name for name in order if "ufs" in name])
+        for name in image.STORAGE:
+            self.assertIn(f"{name}.ko".replace("_", "").encode(), made[44:1580] + self.listed(made).replace(b"_", b"").replace(b"-", b""))
+        ask = {"product": "panther", "unlocked": "yes", "max-download-size": "0x30000000"}
+        self.assertEqual(boot.refusals(made, ask.get), [])
+        self.assertEqual(len(boot.refusals(made, {**ask, "product": "eureka"}.get)), 1)
+
+    def listed(self, made):
+        kernel, ramdisk = struct.unpack_from("<2I", made, 8)
+        rest, files = made[4096 + -(-kernel // 4096) * 4096:][:ramdisk][4:], {}
+        while rest:
+            unzip = zlib.decompressobj(31)
+            files.update({name: data for name, data, _ in image.port.cpio(unzip.decompress(rest))})
+            rest = unzip.unused_data
+        return files["lib/storage/order"]
 
 
 class ImageTest(unittest.TestCase):
@@ -96,7 +129,7 @@ class ImageTest(unittest.TestCase):
         (firmware / "a740v3_sqe.fw").write_bytes(b"fw")
         (firmware / "qca6490").mkdir()
         (firmware / "qca6490" / "m3.bin").write_bytes(b"m3")
-        mesa = self.folder / "q2gl.tar.gz"
+        mesa = self.folder / "q2gl-Quest3.tar.gz"
         with tarfile.open(mesa, "w:gz") as archive:
             for name in ("./lib/libGLX_mesa.so.0.0.0", "./lib/libvulkan_lvp.so", "./share/vulkan/icd.d/lvp_icd.aarch64.json", "./include/gbm.h"):
                 item = tarfile.TarInfo(name)

@@ -1,13 +1,12 @@
 import json
-import pathlib
 import re
 import sys
 
 import probe
+from paths import DATA
 import tracking
 
-HERE = pathlib.Path(__file__).resolve().parent
-TARGET = HERE / "sound"
+TARGET = DATA / "sound"
 LIBRARIES = ["/vendor/lib64", "/apex/com.android.vndk.v34/lib64", "/apex/com.android.runtime/lib64/bionic", "/system/lib64"]
 PROGRAMS = ["/vendor/bin/pd-mapper", "/vendor/bin/audioadsprpcd libadsp_default_listener.so", "/system/bin/tinymix libagm_mixer_plugin.so", "/vendor/lib64/libagm.so libar-acdb.so libar-gsl.so libar-gpr.so"]
 TREES = ["/system/bin/linker64", "/system/bin/bootstrap/linker64", "/apex/com.android.runtime/bin/linker64", "/system/build.prop", "/vendor/build.prop", "/vendor/etc/acdbdata", "/vendor/dsp/adsp",

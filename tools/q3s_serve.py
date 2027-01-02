@@ -132,8 +132,8 @@ def save_log(link, path):
             pass
 
 
-def find(port=PORT):
-    while True:
+def find(port=PORT, stopped=lambda: False):
+    while not stopped():
         for index, _ in socket.if_nameindex():
             link = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
             link.settimeout(0.3)

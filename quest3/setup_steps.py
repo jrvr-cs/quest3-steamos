@@ -16,6 +16,7 @@ import firmware
 import image
 import install
 import probe
+from paths import DATA
 import sound
 import steamos
 import tracking
@@ -23,7 +24,9 @@ import valve
 
 HERE = pathlib.Path(__file__).resolve().parent
 BUILD = "53145330037100520"
-PARTS = HERE / "parts"
+PARTS = DATA / "parts"
+PARTS_3S = DATA.parent / "quest3s" / "parts"
+FILES_3S = "Image-Quest3S", "q3smodules-Quest3S.tar.gz"
 PINS = HERE / "parts.json"
 TOOLS = {"win32": "windows", "darwin": "darwin"}.get(sys.platform, "linux")
 TOOLS_ADDRESS = f"https://dl.google.com/android/repository/platform-tools-latest-{TOOLS}.zip"
@@ -56,7 +59,7 @@ class Phone:
         pass
 
 
-def headset():
+def headset(devices=("eureka",)):
     adb = probe.locate("adb")
     if not adb:
         return None, "The Android tools are not there yet."
@@ -68,9 +71,10 @@ def headset():
     if len(ready) > 1:
         return None, "More than one device is connected. Leave only the Quest 3."
     ask = lambda line: probe.ask(adb, "-s", ready[0], "shell", line).strip()
-    if ask("getprop ro.product.device") != "eureka":
+    device = ask("getprop ro.product.device")
+    if device not in devices:
         return None, "This is not a Quest 3."
-    return {"adb": adb, "serial": ready[0], "ask": ask}, ""
+    return {"adb": adb, "serial": ready[0], "ask": ask, "device": device}, ""
 
 
 def rooted(found):
@@ -91,7 +95,8 @@ def check(found):
         problems.append("The bootloader is locked. SteamOS can only start on a headset with an unlocked bootloader.")
     if not rooted(found):
         problems.append("The headset has no root access. Root it first. If it is rooted, put it on and allow root for the shell.")
-    if build != BUILD:
+    # the build matters for head tracking, not for a Quest 3S's backup
+    if build != BUILD and found.get("device") != "panther":
         problems.append(f"Quest OS is build {build}. Only {BUILD} is known to work, because the head tracking uses values of that build.")
     if level < LEAST_BATTERY:
         problems.append(f"The battery is at {level} %. Charge it to {LEAST_BATTERY} % first: SteamOS uses more than the USB cable gives.")
@@ -111,7 +116,7 @@ def pins():
 
 
 def have_parts():
-    wanted = pins()["files"] or dict.fromkeys(("Image", "modules.tar.gz", "q2gl.tar.gz"))
+    wanted = pins()["files"] or dict.fromkeys(("Image-Quest3", "modules-Quest3.tar.gz", "q2gl-Quest3.tar.gz"))
     known = PARTS / "checked.json"
     before = json.loads(known.read_text()) if known.is_file() else {}
     state = {}
@@ -140,13 +145,19 @@ def image_is_fresh(made=steamos.IMAGE):
     if not made.is_file():
         return False
     root = HERE.parent
-    sources = [*HERE.glob("*"), *(HERE / "base").glob("*"), *(HERE / "prebuilt").rglob("*"), *PARTS.glob("*"), *(HERE / "firmware").rglob("*"), *(root / "quest3s").glob("*"), *(root / "tools" / "q2apps").glob("*"), root / "image" / "src" / "init" / "init"]
-    skip = {steamos.IMAGE.name, backup.IMAGE.name, install.IMAGE.name, install.OWN.name, "ram-test.img", "checked.json"}
+    sources = [*HERE.glob("*"), *(HERE / "base").glob("*"), *(HERE / "prebuilt").rglob("*"), *PARTS.glob("*"), *(DATA / "firmware").rglob("*"), *(root / "quest3s").glob("*"), *(root / "tools" / "q2apps").glob("*"), root / "image" / "src" / "init" / "init"]
+    skip = {steamos.IMAGE.name, backup.IMAGE.name, backup.IMAGE_3S.name, install.IMAGE.name, install.OWN.name, "ram-test.img", "checked.json"}
     return made.stat().st_mtime > newest(path for path in sources if path.name not in skip)
 
 
 def small_image_is_fresh(made=backup.IMAGE):
-    sources = [HERE / "init", HERE / "image.py", HERE / "prebuilt" / "q3keep", HERE / "prebuilt" / "q3put", HERE / "prebuilt" / "picture", *(HERE / "prebuilt" / "kernel" / "storage").glob("*.ko"), PARTS / "Image", PARTS / "modules.tar.gz"]
+    sources = [HERE / "init", HERE / "image.py", HERE / "prebuilt" / "q3keep", HERE / "prebuilt" / "q3put", HERE / "prebuilt" / "picture", *(HERE / "prebuilt" / "kernel" / "storage").glob("*.ko"), PARTS / "Image-Quest3", PARTS / "modules-Quest3.tar.gz"]
+    return made.is_file() and made.stat().st_mtime > newest(sources)
+
+
+def image_3s_is_fresh():
+    made = backup.IMAGE_3S
+    sources = [HERE / "init", HERE / "image.py", HERE / "prebuilt" / "q3keep", HERE / "prebuilt" / "picture", *(PARTS_3S / name for name in FILES_3S)]
     return made.is_file() and made.stat().st_mtime > newest(sources)
 
 
@@ -156,17 +167,17 @@ def result(code):
 
 
 def get_tools(phone):
-    packed = HERE / "platform-tools.zip"
+    packed = DATA / "platform-tools.zip"
     valve.save(TOOLS_ADDRESS, packed, phone.progress, stop=phone.stop)
     with zipfile.ZipFile(packed) as archive:
         for item in archive.infolist():
             if not item.filename.startswith("platform-tools/") or ".." in item.filename:
                 raise Problem("The Android tools have files that do not belong there.")
-        archive.extractall(HERE)
+        archive.extractall(DATA)
     packed.unlink()
     for name in ("adb", "fastboot"):
-        if (HERE / "platform-tools" / name).is_file():
-            os.chmod(HERE / "platform-tools" / name, stat.S_IRWXU)
+        if (DATA / "platform-tools" / name).is_file():
+            os.chmod(DATA / "platform-tools" / name, stat.S_IRWXU)
 
 
 def get_parts(phone):
@@ -180,8 +191,8 @@ def get_parts(phone):
 
 
 def get_disk(phone):
-    if shutil.disk_usage(HERE).free < steamos.SIZE + steamos.ROOM + 2 * GIGABYTE:
-        raise Problem(f"This drive needs {(steamos.SIZE + steamos.ROOM) // GIGABYTE + 2} GB of free space for SteamOS. {shutil.disk_usage(HERE).free // GIGABYTE} GB are free.")
+    if shutil.disk_usage(DATA).free < steamos.SIZE + steamos.ROOM + 2 * GIGABYTE:
+        raise Problem(f"This drive needs {(steamos.SIZE + steamos.ROOM) // GIGABYTE + 2} GB of free space for SteamOS. {shutil.disk_usage(DATA).free // GIGABYTE} GB are free.")
     phone.say("Downloading SteamOS from Valve's server. It goes on where it stopped when you interrupt it.")
     valve.disk(steamos.DISK, phone.progress, phone.stop)
     wrong = steamos.problem(steamos.DISK)
@@ -197,7 +208,7 @@ def get_files(phone):
     problems, _, _ = check(found)
     if problems:
         raise Problem("\n".join(problems))
-    for name, wanted, copy in (("graphics, Wi-Fi and Bluetooth", not (HERE / "firmware" / "qca6490" / "amss20.bin").is_file() or not (HERE / "firmware" / "qca" / "hpnv21.bin").is_file(), firmware.main),
+    for name, wanted, copy in (("graphics, Wi-Fi and Bluetooth", not (DATA / "firmware" / "qca6490" / "amss20.bin").is_file() or not (DATA / "firmware" / "qca" / "hpnv21.bin").is_file(), firmware.main),
                                ("head tracking", not copied(tracking.TARGET, "cdsp.mdt"), tracking.main), ("sound", not copied(sound.TARGET, "adsp.mdt"), sound.main)):
         if phone.stop.is_set():
             raise valve.Stopped
@@ -207,7 +218,7 @@ def get_files(phone):
 
 
 def have_files():
-    return (HERE / "firmware" / "qca6490" / "amss20.bin").is_file() and (HERE / "firmware" / "qca" / "hpnv21.bin").is_file() and copied(tracking.TARGET, "cdsp.mdt") and copied(sound.TARGET, "adsp.mdt")
+    return (DATA / "firmware" / "qca6490" / "amss20.bin").is_file() and (DATA / "firmware" / "qca" / "hpnv21.bin").is_file() and copied(tracking.TARGET, "cdsp.mdt") and copied(sound.TARGET, "adsp.mdt")
 
 
 def make_image(phone):
@@ -228,19 +239,23 @@ def missing():
     return [step for step in STEPS if not step[2]()]
 
 
-def into_bootloader(phone, seconds=60):
+def into_bootloader(phone, seconds=60, device="eureka"):
+    if phone.stop.is_set():
+        raise valve.Stopped
     program = probe.locate("fastboot")
     if len(probe.attached(program, "fastboot")) == 1:
         return
-    if stage() in ("half", "copied", "kept"):
+    if device == "eureka" and stage() in ("half", "copied", "kept"):
         phone.say("Bring the headset to its boot menu: type  off menu  in SteamOS's terminal, or switch it off and hold Volume Down and Power. Waiting for it ...")
         return wait_for_bootloader(phone, 600)
-    found, wrong = headset()
+    found, wrong = headset((device,))
     if not found:
         raise Problem(wrong)
     problems, _, _ = check(found)
     if problems:
         raise Problem("\n".join(problems))
+    if phone.stop.is_set():
+        raise valve.Stopped
     phone.say("Restarting the headset into its bootloader ...")
     probe.ask(found["adb"], "-s", found["serial"], "reboot", "bootloader")
     wait_for_bootloader(phone, seconds)
@@ -265,7 +280,7 @@ def start(phone):
         raise valve.Stopped
     into_bootloader(phone)
     try:
-        result(steamos.main(lambda text: phone.say(text) or True, phone.running))
+        result(steamos.main(lambda text: phone.say(text) or not phone.stop.is_set(), phone.running, phone.stop.is_set))
     except SystemExit as error:
         raise Problem(str(error)) from None
 
@@ -275,32 +290,44 @@ def used_by_apps(found):
     return int(line[2]) << 10 if len(line) > 3 and line[2].isdigit() else 0
 
 
-def back_up(phone):
-    if not have_parts():
+def back_up(phone, *, destination=None):
+    found, wrong = headset(("eureka", "panther"))
+    device = found.get("device", "eureka") if found else "eureka"
+    quest3s = device == "panther"
+    if quest3s:
+        if not all((PARTS_3S / name).is_file() for name in FILES_3S):
+            raise Problem(f"The Quest 3S's backup needs {' and '.join(FILES_3S)} in {PARTS_3S}.")
+    elif not have_parts():
         raise Problem("Press Prepare first: the backup needs the kernel.")
-    found, wrong = headset()
     if not found:
         raise Problem(wrong)
     problems, build, _ = check(found)
     if problems:
         raise Problem("\n".join(problems))
-    used, free = used_by_apps(found), shutil.disk_usage(HERE).free
+    drive = destination or backup.FOLDER
+    while not drive.exists() and drive.parent != drive:
+        drive = drive.parent
+    if not drive.is_dir():
+        raise Problem("Choose a directory for backups.")
+    used, free = used_by_apps(found), shutil.disk_usage(drive).free
     least = 16 * GIGABYTE + used
     if free < least:
         raise Problem(f"The backup needs about {least // GIGABYTE} GB on this drive. {free // GIGABYTE} GB are free.")
-    if stage() in ("half", "copied", "kept"):
+    if not quest3s and stage() in ("half", "copied", "kept"):
         raise Problem("SteamOS is on the headset now, so there is no Quest OS to back up. Your older backup stays as it is.")
     if not phone.confirm("This copies everything on the headset's storage to this PC: Quest OS, your apps and your data.\n\n"
                          "It only reads. Every partition is locked against writing first.\n\n"
-                         f"Apps and data use about {max(1, round(used / GIGABYTE))} GB. It takes 15 to 60 minutes, and the headset restarts into Quest OS at the end.\n\n"
+                         + ("THIS HAS NOT BEEN TRIED ON A REAL QUEST 3S. If the headset stays dark, hold Power for 10 seconds. "
+                            "This program cannot yet write a Quest 3S's backup back.\n\n" if quest3s else "") +
+                                                  f"Apps and data use about {max(1, round(used / GIGABYTE))} GB. It takes 15 to 60 minutes, and the headset restarts into Quest OS at the end.\n\n"
                          "Anyone who has the backup's folder has your headset's data, so keep it to yourself.\n\nStart the backup now?"):
         raise valve.Stopped
-    if not small_image_is_fresh():
+    if not (image_3s_is_fresh() if quest3s else small_image_is_fresh()):
         phone.say("Building the backup image ...")
-        result(image.main(["--backup"]))
-    into_bootloader(phone)
+        result(image.main(["--backup", "--quest3s"] if quest3s else ["--backup"]))
+    into_bootloader(phone, device=device)
     try:
-        folder, about = backup.take(phone.say, phone.progress, phone.stop.is_set, lambda text: phone.say(text) or True)
+        folder, about = backup.take(phone.say, phone.progress, phone.stop.is_set, lambda text: phone.say(text) or not phone.stop.is_set(), device=device, destination=destination)
     except backup.Stopped:
         raise valve.Stopped from None
     except (SystemExit, backup.Broken, backup.Lost) as error:
@@ -365,7 +392,7 @@ def try_it(phone):
         serial = boot.start(install.OWN, lambda text: phone.say(text) or True)
     except SystemExit as error:
         raise Problem(str(error)) from None
-    folder = HERE / "logs" / time.strftime("steamos-own-%Y%m%d-%H%M%S")
+    folder = DATA / "logs" / time.strftime("steamos-own-%Y%m%d-%H%M%S")
     folder.mkdir(parents=True)
 
     class Watch:
@@ -431,11 +458,11 @@ def where_it_is():
 
 
 def last_backup():
-    found = backup.ready()
+    found = backup.ready(device=None)
     if not found:
         return "No backup of Quest OS yet."
     folder, about = found[-1]
-    return f"Backup of Quest OS: {about['made'][:16]}, {sum(entry['bytes'] for entry in about['partitions']) / GIGABYTE:.0f} GB, checked."
+    return f"Backup of Quest OS{' (Quest 3S)' if about.get('device') == 'panther' else ''}: {about['made'][:16]}, {sum(entry['bytes'] for entry in about['partitions']) / GIGABYTE:.0f} GB, checked."
 
 
 def run(phone, step):
