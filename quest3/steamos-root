@@ -112,7 +112,7 @@ cp /etc/quest3-apps $NR/usr/bin/apk
 cp /etc/quest3-crash $NR/opt/quest3/crash
 cp /etc/quest3-page $NR/opt/quest3/page
 printf '[Unit]\nDescription=Quest 3: Android apps in the SteamVR menu\nAfter=user-runtime-dir@1000.service\nStartLimitIntervalSec=0\n\n[Service]\nUser=steamos\nEnvironment=HOME=/home/steamos XDG_RUNTIME_DIR=/run/user/1000\nExecStartPre=/bin/sh -c "until pgrep -x vrcompositor > /dev/null && test -e /tmp/q3svr/pid; do sleep 3; done"\nExecStart=/usr/bin/python3 -B -u /opt/quest3/page\nStandardOutput=kmsg\nStandardError=kmsg\nRestart=always\nRestartSec=6\nTimeoutStartSec=infinity\nNoNewPrivileges=yes\nNice=5\nCPUAffinity=0-4 6\n' > $W/quest3-page.service
-printf '[Unit]\nDescription=Quest 3: waits for a choice in the page of Android apps\n\n[Path]\nPathExists=/run/user/1000/quest3-page\n' > $W/quest3-page-ask.path
+printf '[Unit]\nDescription=Quest 3: waits for a choice in the page of Android apps\nAfter=user-runtime-dir@1000.service\nWants=user-runtime-dir@1000.service\n\n[Path]\nPathExists=/run/user/1000/quest3-page\n' > $W/quest3-page-ask.path
 printf '[Unit]\nDescription=Quest 3: does what the page of Android apps asks\n\n[Service]\nType=oneshot\nExecStart=/usr/bin/apk ask\n' > $W/quest3-page-ask.service
 for name in quest3-page.service quest3-page-ask.path; do ln -sf ../$name $W/multi-user.target.wants/; done
 : > $NR/var/lib/q3s/lepton_nopc
