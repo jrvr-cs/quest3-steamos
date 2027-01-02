@@ -150,11 +150,28 @@ class Apps(unittest.TestCase):
         for log, said, never in (("I ActivityManager: Start proc 1185:com.a.b/u0a1 for", "it did not go into VR", "the app is in VR"), ("Start proc 1:com.a.b/u0 x\nxrBeginSession", "the app is in VR", "did not go into VR"), ("Start proc 1:com.a.b/u0 x\nI q3oldvr : eye 0: picture of 1, part", "the app is in VR", "did not go into VR"), ("Start proc 1:com.a.b/u0 x\nI q3oldvr : session runs", "did not go into VR", "the app is in VR"), ("Start proc 1:com.a.b/u0 x\nI q3oldvr : session waits", "did not go into VR", "the app is in VR"), ("nothing", "it did not go into VR", "the app opened")):
             with tempfile.TemporaryDirectory() as folder:
                 place = pathlib.Path(folder).as_posix()
-                tools = (f'logs="{place}"; unit=x; APPS_STEP=0; switch="{place}/s"; starter=x; pick() {{ echo /a/b.apk; }}; check() {{ :; }}; tell() {{ :; }}; note() {{ cat > /dev/null; }}; say() {{ echo "$*"; }}; systemctl() {{ :; }}; '
+                tools = (f'logs="{place}"; unit=x; APPS_STEP=0; switch="{place}/s"; starter=x; pick() {{ echo /a/b.apk; }}; check() {{ :; }}; tell() {{ :; }}; note() {{ cat > /dev/null; }}; say() {{ echo "$*"; }}; systemctl() {{ :; }}; hands() {{ :; }}; '
                          f'pgrep() {{ :; }}; python3() {{ echo "extra data: 0 files, 0 MB, for com.a.b"; printf "%s\\n" "$LOG" > "{place}/c-logcat.log"; }}\n')
                 out = subprocess.run([BASH, "-c", tools + body.replace("/tmp/quest3-apps.start", place + "/start") + 'start b ""'], capture_output=True, text=True, env={**os.environ, "LOG": log}, timeout=60).stdout
                 self.assertIn(said, out)
                 self.assertNotIn(never, out)
+
+    @unittest.skipUnless(BASH, "needs bash")
+    def test_the_hands_can_be_turned(self):
+        body = re.search(r"^hands\(\) \{.*?^\}\n", (HERE / "steamos-apps").read_text(encoding="utf-8"), re.M | re.S)[0]
+        with tempfile.TemporaryDirectory() as folder:
+            place = pathlib.Path(folder).as_posix()
+            tools = 'note() { cat; }; say() { echo "$*"; }; as_user() { case "$*" in *"podman ps"*) echo lepton-5;; *setprop*) echo "set<${*: -1}>";; esac; }\n'
+            run = lambda words: subprocess.run([BASH, "-c", tools + body + "hands " + words], capture_output=True, text=True, env={**os.environ, "APPS_HANDS": place + "/new/hands"}, timeout=60)
+            self.assertIn("set<0 0 0 0 0 0>", run("").stdout)
+            self.assertIn("set<-20 0 0 0 0 0>", run("up -20").stdout)
+            self.assertIn("set<-20 0 0 0 0 35>", run("inward 35").stdout)
+            for wrong in ("up", "up 181", "up 08", "side 5", "inward 201", "'up; x' 1", "up 1.5"):
+                out = run(wrong)
+                self.assertEqual(out.returncode, 1, wrong)
+                self.assertNotIn("set<", out.stdout)
+            self.assertIn("up -20, roll 0, turn 0 degrees, forward 0, raise 0, inward 35 mm", run("").stdout)
+            self.assertIn("set<0 0 0 0 0 0>", run("reset").stdout)
 
     @unittest.skipUnless(BASH, "needs bash")
     def test_the_report_says_what_the_game_loaded(self):
