@@ -1283,10 +1283,12 @@ for f in /sys/fs/pstore/*; do [ -f "$f" ] || continue; L "pstore $(basename $f) 
 ( n=0; while true; do
     B=/sys/class/power_supply/battery
     cap=$(cat $B/capacity 2>/dev/null); st=$(cat $B/status 2>/dev/null); cur=$(cat $B/current_now 2>/dev/null)
+    G=/sys/class/power_supply/bq27z561-0
+    gcap=$(cat $G/capacity 2>/dev/null); gcur=$(cat $G/current_now 2>/dev/null); gv=$(cat $G/voltage_now 2>/dev/null)
     tmax=$(cat /sys/class/thermal/thermal_zone*/temp 2>/dev/null | sort -n | tail -n 1)
     gb=$(cat /sys/class/kgsl/kgsl-3d0/gpu_busy_percentage 2>/dev/null)
     st2=$(pgrep -x steam >/dev/null && echo up || echo down)
-    L "hb t=${n}s bat=${cap}% ${st} cur=${cur} tmax=$((${tmax:-0}/1000))C load=$(cut -d' ' -f1-3 /proc/loadavg) mem=$(awk '/MemAvailable/{print int($2/1024)}' /proc/meminfo)M gpu=${gb} steam=$st2"
+    L "hb t=${n}s bat=${cap}% ${st} cur=${cur} gauge=${gcap}% ${gcur}uA ${gv}uV tmax=$((${tmax:-0}/1000))C load=$(cut -d' ' -f1-3 /proc/loadavg) mem=$(awk '/MemAvailable/{print int($2/1024)}' /proc/meminfo)M gpu=${gb} steam=$st2"
     sleep 60; n=$((n+60))
   done ) &
 # GPU clock: fixed, no DCVS.  In desk-49 the first automatic GPU frequency/bus change timed out in the GMU and this kernel
@@ -4838,16 +4840,28 @@ CL0=$(wc -l < "$CL" 2>/dev/null || echo 0)
 newlog() { [ -f "$CL" ] || return 1; n=$(wc -l < "$CL"); [ "$n" -lt "$CL0" ] && CL0=0; tail -n +$((CL0 + 1)) "$CL" 2>/dev/null; }
 steam_logged_on() { newlog | grep -q 'post-logon'; }
 steam_ready() { newlog | grep -q 'System startup time:'; }
+# Battery guard: do not start SteamVR by itself on a low battery, or on a weak charger that cannot hold the load
+# (the charger says "Charging" while the cell still discharges).  The Quest 3 guard service does the same at boot.
+bat_ok() {
+  b=/sys/class/power_supply
+  cap=$(cat $b/bq27z561-0/capacity 2>/dev/null || cat $b/battery/capacity 2>/dev/null)
+  [ -n "$cap" ] || return 0
+  [ "$cap" -ge 30 ] && return 0
+  cur=$(cat $b/bq27z561-0/current_now 2>/dev/null || cat $b/battery/current_now 2>/dev/null)
+  [ -n "$cur" ] && [ "$cur" -ge 800000 ]
+}
+bat_why() { echo "battery at ${cap:-?}% (${cur:-?} uA, $(cat $b/battery/status 2>/dev/null || echo '?'))"; }
 if [ "$AUTO" = 1 ]; then
   ( m=0
+    if ! bat_ok; then L "autostart: $(bat_why) - not starting SteamVR; charge it first"; exit 0; fi
     # desk-267: SteamVR starts at once (Steam waits for it and launches straight into VR mode); /var/lib/q2/vrwaitsteam = old way (wait for Steam first)
-    [ -e /var/lib/q2/vrwaitsteam ] || { L "autostart: starting SteamVR now (Steam will launch straight into VR mode)"; touch $S/start; exit 0; }
+    [ -e /var/lib/q2/vrwaitsteam ] || { if bat_ok; then L "autostart: starting SteamVR now (Steam will launch straight into VR mode)"; touch $S/start; else L "autostart: $(bat_why) - not starting SteamVR; charge it first"; fi; exit 0; }
     while [ $m -lt 420 ] && ! steam_ready; do sleep 2; m=$((m+2)); [ $((m % 60)) = 0 ] && L "autostart: waiting for Steam (${m}s; logged on: $(steam_logged_on && echo yes || echo no))"; done
     if steam_ready; then w="Steam finished starting after ${m}s"
     elif steam_logged_on; then w="logged on, but no start-up complete line within ${m}s"
     else w="Steam not up after ${m}s (sign in from the VR dashboard)"; fi
     sleep 2
-    case "$(cat $S/state 2>/dev/null)" in running|starting) L "autostart: SteamVR already running";; *) L "autostart: $w -> starting SteamVR"; touch $S/start ;; esac ) &
+    case "$(cat $S/state 2>/dev/null)" in running|starting) L "autostart: SteamVR already running";; *) if bat_ok; then L "autostart: $w -> starting SteamVR"; touch $S/start; else L "autostart: $w; $(bat_why) - not starting SteamVR"; fi ;; esac ) &
 fi
 while :; do
   if [ -f $S/start ]; then
@@ -12107,7 +12121,10 @@ class SleepSession:
         """(percent or None, runs on battery)"""
         b = self.p('/sys/class/power_supply/')
         cap = self.read_text(b + 'bq27z561-0/capacity') or self.read_text(b + 'battery/capacity') or ''
-        return int(cap) if cap.isdigit() else None, self.read_text(b + 'battery/status') == 'Discharging'
+        cur = self.read_text(b + 'bq27z561-0/current_now') or self.read_text(b + 'battery/current_now') or ''
+        # A weak charger says "Charging" while the cell still discharges (current_now negative): that is on battery too.
+        on_battery = self.read_text(b + 'battery/status') == 'Discharging' or (cur.lstrip('-').isdigit() and int(cur) < -100000)
+        return int(cap) if cap.isdigit() else None, on_battery
 
     def pressed(self, fds, ready):
         """Name of a button that went down, or None."""

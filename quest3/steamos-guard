@@ -1,0 +1,582 @@
+#!/usr/bin/python3
+"""Quest 3 battery guard: keeps the headset from browning out on a weak charger and lowers its power draw when the
+battery is low.  Runs as quest3-guard.service; see docs/BATTERY.md.
+
+  guard            run the monitor loop (systemd service)
+  guard --once     print the battery reading and the decision, then exit
+  guard --check    exit 0 if SteamVR may start now, 1 if the battery is too low and not charging fast enough
+  guard --status   print the last state file
+  guard --ticks N  run N monitor steps, then exit (tests)
+
+The fuel gauge (bq27z561-0) is the accurate source: its current_now is negative while the cell discharges, even when
+the charger's status still says "Charging" (a PC's USB port gives 500 mA, SteamVR takes 2.5 to 2.9 A).
+"""
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+
+DEFAULTS = {
+    'power': '/sys/class/power_supply',
+    'run': '/run/quest3-guard',
+    'lib': '/var/lib/q3s',
+    'quest': '/var/lib/quest3',
+    'log': '/var/log/q3s/guard.txt',
+    'backlight': '/sys/class/backlight/panel0-backlight/brightness',
+    'vr': '/usr/bin/vr',
+    'sleep': '/usr/bin/q3ssleep',
+    'off': '/usr/bin/off',
+    'steam_stop': '/usr/bin/q3ssteam',
+    'systemctl': 'systemctl',
+    'systemd_run': 'systemd-run',
+    'kmsg': '/dev/kmsg',
+    'vr_state': '/tmp/q3svr/state',
+    'sleep_state': '/run/q3ssleep/state',
+    'cmdline': '/proc/cmdline',
+    'interval': 5.0,
+    'low': 25,
+    'critical': 15,
+    'resume': 30,
+    'vr_resume': 50,
+    'poweroff': 8,
+    'fast_charge': 800000,
+    'weak_current': -300000,
+    'fast_drain_current': -1500000,
+    'fast_drain_rate': 1.0,
+    'warn': 50,
+    'fast_drain_cap': 30,
+    'low_bright': 30,
+    'low_hz': 72,
+    'poweroff_volt': 3450000,
+}
+
+ENV = {
+    'power': 'Q3S_POWER_SUPPLY', 'run': 'Q3S_GUARD_RUN', 'lib': 'Q3S_LIB', 'quest': 'Q3S_QUEST',
+    'log': 'Q3S_GUARD_LOG', 'backlight': 'Q3S_BACKLIGHT', 'vr': 'Q3S_VR', 'sleep': 'Q3S_SLEEP', 'off': 'Q3S_OFF',
+    'steam_stop': 'Q3S_STEAM_STOP', 'systemctl': 'Q3S_SYSTEMCTL', 'systemd_run': 'Q3S_SYSTEMD_RUN',
+    'kmsg': 'Q3S_KMSG', 'vr_state': 'Q3S_VR_STATE', 'sleep_state': 'Q3S_SLEEP_STATE', 'cmdline': 'Q3S_CMDLINE',
+    'interval': 'Q3S_GUARD_INTERVAL', 'low': 'Q3S_GUARD_LOW', 'critical': 'Q3S_GUARD_CRITICAL',
+    'resume': 'Q3S_GUARD_RESUME', 'vr_resume': 'Q3S_GUARD_VR_RESUME', 'poweroff': 'Q3S_GUARD_POWEROFF',
+    'fast_charge': 'Q3S_GUARD_FAST_CHARGE', 'weak_current': 'Q3S_GUARD_WEAK_CURRENT',
+    'fast_drain_current': 'Q3S_GUARD_FAST_DRAIN_CURRENT', 'fast_drain_rate': 'Q3S_GUARD_FAST_DRAIN_RATE',
+    'low_bright': 'Q3S_GUARD_LOW_BRIGHT', 'low_hz': 'Q3S_GUARD_LOW_HZ', 'poweroff_volt': 'Q3S_GUARD_POWEROFF_VOLT',
+}
+
+FILES = {'low': 'guard-low', 'critical': 'guard-critical', 'resume': 'guard-resume', 'poweroff': 'guard-poweroff',
+         'low_bright': 'guard-bright', 'low_hz': 'guard-hz'}
+INTS = ('low', 'critical', 'resume', 'vr_resume', 'poweroff', 'fast_charge', 'weak_current', 'fast_drain_current',
+        'fast_drain_cap', 'warn', 'low_bright', 'low_hz', 'poweroff_volt')
+
+
+def read_text(path):
+    try:
+        with open(path, 'r') as f:
+            return f.read().strip()
+    except OSError:
+        return None
+
+
+def read_int(path):
+    t = read_text(path)
+    if t is None or t == '':
+        return None
+    try:
+        return int(t)
+    except ValueError:
+        return None
+
+
+def write_text(path, text):
+    try:
+        parent = os.path.dirname(path)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        with open(path, 'w') as f:
+            f.write(text)
+        return True
+    except OSError:
+        return False
+
+
+def remove(path):
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
+
+
+def load_cfg():
+    cfg = dict(DEFAULTS)
+    lib = os.environ.get(ENV['lib'], cfg['lib'])
+    for key, name in FILES.items():
+        v = read_int(os.path.join(lib, name))
+        if v is not None:
+            cfg[key] = v
+    for key, name in ENV.items():
+        v = os.environ.get(name)
+        if v is None or v == '':
+            continue
+        if key in INTS:
+            try:
+                cfg[key] = int(v)
+            except ValueError:
+                pass
+        elif key == 'interval':
+            try:
+                cfg[key] = float(v)
+            except ValueError:
+                pass
+        else:
+            cfg[key] = v
+    return cfg
+
+
+def read_battery(ps):
+    gauge = os.path.join(ps, 'bq27z561-0')
+    batt = os.path.join(ps, 'battery')
+    usb = os.path.join(ps, 'usb')
+    cap = read_int(os.path.join(gauge, 'capacity'))
+    if cap is None:
+        cap = read_int(os.path.join(batt, 'capacity'))
+    cur = read_int(os.path.join(gauge, 'current_now'))
+    if cur is None:
+        cur = read_int(os.path.join(batt, 'current_now'))
+    volt = read_int(os.path.join(gauge, 'voltage_now'))
+    if volt is None:
+        volt = read_int(os.path.join(batt, 'voltage_now'))
+    temp = read_int(os.path.join(gauge, 'temp'))
+    if temp is None:
+        temp = read_int(os.path.join(batt, 'temp'))
+    status = read_text(os.path.join(batt, 'status')) or read_text(os.path.join(gauge, 'status'))
+    return {
+        'capacity': cap, 'current': cur, 'voltage': volt, 'temp': temp, 'status': status,
+        'usb_online': read_int(os.path.join(usb, 'online')),
+        'usb_type': read_text(os.path.join(usb, 'usb_type')),
+        'usb_limit': read_int(os.path.join(usb, 'input_current_limit')),
+    }
+
+
+def vr_allowed(b, cfg):
+    """SteamVR may start when the battery is at the resume level, or when it is charging fast enough to hold the load."""
+    cap = b['capacity']
+    if cap is None or cap >= cfg['resume']:
+        return True
+    cur = b['current']
+    return cur is not None and cur >= cfg['fast_charge']
+
+
+def decide(b, rate, cfg):
+    cap = b['capacity']
+    if cap is None:
+        return 'ok', 'no battery'
+    cur = b['current']
+    status = (b['status'] or '').lower()
+    weak = status == 'charging' and cur is not None and cur <= cfg['weak_current']
+    fast_drain = ((cur is not None and cur <= cfg['fast_drain_current']) or
+                  (rate is not None and rate <= -cfg['fast_drain_rate']))
+    low_volt = (b['voltage'] is not None and b['voltage'] <= cfg['poweroff_volt'] and
+                cur is not None and cur < -500000)
+    if cap <= cfg['critical']:
+        return 'critical', 'capacity %d%% <= %d%%' % (cap, cfg['critical'])
+    if cap <= cfg['low'] and weak:
+        return 'critical', 'discharging while "Charging" at %d%% (%d mA on %s)' % (
+            cap, cur // 1000, b['usb_type'] or 'usb')
+    if cap <= cfg['fast_drain_cap'] and fast_drain:
+        return 'critical', 'fast drain at %d%% (%s mA%s)' % (
+            cap, cur // 1000 if cur is not None else '?',
+            ', %.1f %%/min' % rate if rate is not None else '')
+    if low_volt:
+        return 'critical', 'voltage %d mV at %d%%' % (b['voltage'] // 1000, cap)
+    if cap <= cfg['low']:
+        return 'low', 'capacity %d%% <= %d%%' % (cap, cfg['low'])
+    if cap <= cfg['warn'] and weak:
+        return 'low', 'discharging while "Charging" at %d%% (%d mA on %s)' % (
+            cap, cur // 1000, b['usb_type'] or 'usb')
+    if cap <= cfg['fast_drain_cap'] and fast_drain:
+        return 'low', 'fast drain at %d%%' % cap
+    return 'ok', 'capacity %d%%' % cap
+
+
+class Guard:
+    def __init__(self, cfg):
+        self.cfg = cfg
+        self.run_dir = cfg['run']
+        self.state_path = os.path.join(self.run_dir, 'state.json')
+        self.mode = 'ok'
+        self.samples = []
+        self.poweroff_started = False
+        self.stopped = False
+        self.last_note = None
+        self.load_state()
+
+    def p(self, name):
+        return os.path.join(self.run_dir, name)
+
+    def flag(self, name):
+        return os.path.exists(self.p(name))
+
+    def set_flag(self, name, value='1'):
+        write_text(self.p(name), value)
+
+    def clear_flag(self, name):
+        remove(self.p(name))
+
+    def load_state(self):
+        try:
+            with open(self.state_path) as f:
+                s = json.load(f)
+            self.mode = s.get('mode', 'ok')
+            self.poweroff_started = bool(s.get('poweroff_started'))
+        except (OSError, ValueError):
+            pass
+
+    def save_state(self, b, rate, mode, why):
+        data = dict(b)
+        data.update(mode=mode, why=why, rate=rate, at=time.time(), poweroff_started=self.poweroff_started,
+                    flags=[n for n in ('bright', 'vrhz', 'slowgraphics', 'standby', 'vr-was-running', 'blocked', 'poweroff')
+                           if self.flag(n)])
+        tmp = self.state_path + '.tmp'
+        if write_text(tmp, json.dumps(data, sort_keys=True) + '\n'):
+            try:
+                os.replace(tmp, self.state_path)
+            except OSError:
+                pass
+
+    def log(self, msg):
+        line = '%s %s' % (time.strftime('%Y-%m-%d %H:%M:%S'), msg)
+        try:
+            parent = os.path.dirname(self.cfg['log'])
+            if parent:
+                os.makedirs(parent, exist_ok=True)
+            with open(self.cfg['log'], 'a') as f:
+                f.write(line + '\n')
+        except OSError:
+            pass
+        try:
+            with open(self.cfg['kmsg'], 'w') as f:
+                f.write('quest3-guard: %s\n' % msg[:400])
+        except OSError:
+            pass
+
+    def run(self, args, timeout=20):
+        try:
+            r = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout, text=True)
+            return r.returncode, (r.stdout or '') + (r.stderr or '')
+        except Exception as e:
+            return 127, str(e)
+
+    def vr_state(self):
+        return (read_text(self.cfg['vr_state']) or 'stopped').strip()
+
+    def standby_active(self):
+        st = read_text(self.cfg['sleep_state'])
+        if st is not None:
+            return st == 'standby'
+        return self.flag('standby')
+
+    def auto_start_enabled(self):
+        lib = self.cfg['lib']
+        if os.path.exists(os.path.join(lib, 'noautostart')) or os.path.exists(os.path.join(lib, 'kmstest')):
+            return False
+        if os.path.exists(os.path.join(self.cfg['quest'], 'noauto')):
+            return False
+        cmd = read_text(self.cfg['cmdline']) or ''
+        return 'q3s_vrauto=0' not in cmd and 'q2_vrauto=0' not in cmd
+
+    def vr_resume_allowed(self, b):
+        cur = b['current']
+        if cur is not None and cur >= self.cfg['fast_charge']:
+            return True
+        return b['usb_online'] == 0 and b['capacity'] is not None and b['capacity'] >= self.cfg['vr_resume']
+
+    def apply_low(self):
+        lib = self.cfg['lib']
+        bright_file = os.path.join(lib, 'bright')
+        cur = read_int(bright_file)
+        if cur is None:
+            cur = 50
+        target = self.cfg['low_bright']
+        if cur > target:
+            write_text(self.p('bright'), str(cur))
+            write_text(bright_file, str(target))
+            write_text(self.cfg['backlight'], str((target * 255 + 50) // 100))
+            self.log('brightness %d%% -> %d%%' % (cur, target))
+        hz_file = os.path.join(lib, 'vrhz')
+        hz = read_int(hz_file)
+        if hz is None:
+            hz = 90
+        target_hz = self.cfg['low_hz']
+        if hz > target_hz:
+            write_text(self.p('vrhz'), str(hz))
+            write_text(hz_file, str(target_hz))
+            self.log('refresh rate %d -> %d Hz (next SteamVR start)' % (hz, target_hz))
+        sg = os.path.join(self.cfg['quest'], 'slowgraphics')
+        if not os.path.exists(sg):
+            write_text(sg, '')
+            write_text(self.p('slowgraphics'), '1')
+            self.log('GPU kept at its lowest level (slowgraphics)')
+
+    def restore_low(self):
+        lib = self.cfg['lib']
+        saved = read_int(self.p('bright'))
+        if saved is not None:
+            bright_file = os.path.join(lib, 'bright')
+            cur = read_int(bright_file)
+            if cur == self.cfg['low_bright']:
+                write_text(bright_file, str(saved))
+                write_text(self.cfg['backlight'], str((saved * 255 + 50) // 100))
+                self.log('brightness restored to %d%%' % saved)
+            else:
+                self.log('brightness left at %s%% (changed meanwhile)' % cur)
+            self.clear_flag('bright')
+        saved_hz = read_int(self.p('vrhz'))
+        if saved_hz is not None:
+            hz_file = os.path.join(lib, 'vrhz')
+            cur = read_int(hz_file)
+            if cur == self.cfg['low_hz']:
+                write_text(hz_file, str(saved_hz))
+                self.log('refresh rate restored to %d Hz (next SteamVR start)' % saved_hz)
+            self.clear_flag('vrhz')
+        if self.flag('slowgraphics'):
+            remove(os.path.join(self.cfg['quest'], 'slowgraphics'))
+            self.clear_flag('slowgraphics')
+            self.log('GPU speed limit removed')
+
+    def cap_hz(self):
+        hz_file = os.path.join(self.cfg['lib'], 'vrhz')
+        hz = read_int(hz_file)
+        if hz is not None and hz > 90:
+            write_text(hz_file, '90')
+            self.log('refresh rate %d -> 90 Hz (the port\'s normal maximum; 120 Hz draws more power)' % hz)
+
+    def stop_vr_island_steam(self):
+        st = self.vr_state()
+        if st in ('running', 'starting', 'stopping'):
+            self.set_flag('vr-was-running', '1')
+            self.log('stopping SteamVR')
+            self.run([self.cfg['vr'], 'stop'], timeout=15)
+            for _ in range(40):
+                if self.vr_state() in ('stopped', ''):
+                    break
+                time.sleep(0.5)
+            self.log('SteamVR is %s' % (self.vr_state() or 'stopped'))
+        self.log('stopping Meta tracking (q3s-meta)')
+        self.run([self.cfg['systemctl'], 'stop', 'q3s-meta'], timeout=40)
+        self.log('stopping Steam')
+        if os.access(self.cfg['steam_stop'], os.X_OK):
+            self.run([self.cfg['steam_stop'], 'stop'], timeout=25)
+        self.run([self.cfg['systemctl'], 'stop', 'quest3-steam'], timeout=15)
+
+    def start_standby(self):
+        if self.standby_active():
+            return
+        self.set_flag('standby', '1')
+        self.log('going to standby')
+        cmd = [self.cfg['systemd_run'], '--no-block', '--collect', '--unit=quest3-guard-standby',
+               '-p', 'ExecStopPost=%s recover' % self.cfg['sleep'], self.cfg['sleep'], 'standby']
+        rc, out = self.run(cmd, timeout=15)
+        if rc != 0:
+            try:
+                subprocess.Popen([self.cfg['sleep'], 'standby'], stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL, start_new_session=True)
+            except OSError as e:
+                self.log('standby failed: %s' % e)
+
+    def wake(self):
+        self.log('waking from standby')
+        self.run([self.cfg['sleep'], 'wake'], timeout=10)
+        for _ in range(20):
+            if not self.standby_active():
+                break
+            time.sleep(0.5)
+        self.clear_flag('standby')
+
+    def poweroff(self, b):
+        if self.poweroff_started:
+            return
+        self.poweroff_started = True
+        self.set_flag('poweroff', '1')
+        self.log('powering off: battery %s%%, %s mA, %s mV' % (
+            b['capacity'], b['current'] // 1000 if b['current'] is not None else '?',
+            b['voltage'] // 1000 if b['voltage'] is not None else '?'))
+        if os.access(self.cfg['off'], os.X_OK):
+            self.run([self.cfg['off']], timeout=30)
+        else:
+            self.run([self.cfg['systemctl'], 'poweroff'], timeout=30)
+
+    def standby_or_poweroff(self, b):
+        cap = b['capacity']
+        cur = b['current']
+        volt = b['voltage']
+        if cap is not None and cap <= self.cfg['poweroff']:
+            self.poweroff(b)
+        elif volt is not None and volt <= self.cfg['poweroff_volt'] and cur is not None and cur < -500000:
+            self.poweroff(b)
+        else:
+            self.start_standby()
+
+    def enter_low(self, b, why):
+        if self.mode != 'low':
+            self.mode = 'low'
+            self.log('LOW: %s (battery %s%%, %s mA, %s, %s mV, %s)' % (
+                why, b['capacity'], b['current'] // 1000 if b['current'] is not None else '?',
+                b['status'], b['voltage'] // 1000 if b['voltage'] is not None else '?', b['usb_type']))
+            self.apply_low()
+
+    def enter_critical(self, b, why):
+        if self.mode != 'critical':
+            self.mode = 'critical'
+            self.log('CRITICAL: %s (battery %s%%, %s mA, %s, %s mV, %s)' % (
+                why, b['capacity'], b['current'] // 1000 if b['current'] is not None else '?',
+                b['status'], b['voltage'] // 1000 if b['voltage'] is not None else '?', b['usb_type']))
+            self.apply_low()
+            self.set_flag('blocked', '1')
+            self.stop_vr_island_steam()
+            self.standby_or_poweroff(b)
+        else:
+            self.critical_tick(b)
+
+    def critical_tick(self, b):
+        if self.poweroff_started:
+            return
+        cap = b['capacity']
+        cur = b['current']
+        volt = b['voltage']
+        if (cap is not None and cap <= self.cfg['poweroff']) or (
+                volt is not None and volt <= self.cfg['poweroff_volt'] and cur is not None and cur < -500000):
+            self.poweroff(b)
+            return
+        if self.vr_state() in ('running', 'starting') and not self.standby_active():
+            self.log('SteamVR started again while critical; stopping it')
+            self.stop_vr_island_steam()
+            self.standby_or_poweroff(b)
+
+    def recover(self, b):
+        self.log('RECOVERED: battery %s%%, %s mA, %s, %s mV' % (
+            b['capacity'], b['current'] // 1000 if b['current'] is not None else '?',
+            b['status'], b['voltage'] // 1000 if b['voltage'] is not None else '?'))
+        self.restore_low()
+        self.clear_flag('blocked')
+        if self.standby_active() or self.flag('standby'):
+            self.wake()
+        vr_was = self.flag('vr-was-running')
+        self.clear_flag('vr-was-running')
+        self.poweroff_started = False
+        self.clear_flag('poweroff')
+        self.mode = 'ok'
+        if vr_was and self.auto_start_enabled() and self.vr_resume_allowed(b):
+            self.log('starting SteamVR again (battery recovered)')
+            self.run([self.cfg['vr'], 'start'], timeout=15)
+
+    def step(self):
+        b = read_battery(self.cfg['power'])
+        now = time.monotonic()
+        cap = b['capacity']
+        if cap is None:
+            if self.last_note != 'no battery':
+                self.log('no battery node under %s' % self.cfg['power'])
+                self.last_note = 'no battery'
+            return
+        self.samples.append((now, cap))
+        self.samples = [(t, c) for t, c in self.samples if now - t <= 120]
+        rate = None
+        if len(self.samples) >= 2:
+            t0, c0 = self.samples[0]
+            dt = now - t0
+            if dt >= 30:
+                rate = (cap - c0) * 60.0 / dt
+        mode, why = decide(b, rate, self.cfg)
+        self.save_state(b, rate, mode, why)
+        if self.flag('standby') and not self.standby_active():
+            self.clear_flag('standby')
+            self.log('standby ended outside the guard')
+        if self.mode == 'critical':
+            if cap >= self.cfg['resume'] and b['current'] is not None and b['current'] > 0:
+                self.recover(b)
+            else:
+                self.critical_tick(b)
+        elif self.mode == 'low':
+            if mode == 'critical':
+                self.enter_critical(b, why)
+            elif cap >= self.cfg['resume']:
+                self.recover(b)
+            else:
+                self.enter_low(b, why)
+        else:
+            if mode == 'critical':
+                self.enter_critical(b, why)
+            elif mode == 'low':
+                self.enter_low(b, why)
+            else:
+                self.cap_hz()
+                if self.last_note != why:
+                    self.log('ok: %s' % why)
+                    self.last_note = why
+
+    def loop(self, ticks=0):
+        self.log('started (low %d%%, critical %d%%, resume %d%%, fast charge %d mA, interval %.1f s)' % (
+            self.cfg['low'], self.cfg['critical'], self.cfg['resume'], self.cfg['fast_charge'] // 1000,
+            self.cfg['interval']))
+        n = 0
+        while not self.stopped:
+            try:
+                self.step()
+            except Exception as e:
+                self.log('error: %s' % e)
+            n += 1
+            if ticks and n >= ticks:
+                break
+            time.sleep(self.cfg['interval'])
+
+
+def summary(b, rate, mode, why):
+    return ('battery %s%% (%s mA, %s, %s mV, %s C, usb %s %s %s mA) rate %s -> %s: %s' % (
+        b['capacity'], b['current'] // 1000 if b['current'] is not None else '?', b['status'],
+        b['voltage'] // 1000 if b['voltage'] is not None else '?',
+        b['temp'] / 10.0 if b['temp'] is not None else '?', b['usb_online'], b['usb_type'],
+        b['usb_limit'] // 1000 if b['usb_limit'] is not None else '?',
+        '%.1f %%/min' % rate if rate is not None else '?', mode, why))
+
+
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    cfg = load_cfg()
+    if argv and argv[0] == '--once':
+        b = read_battery(cfg['power'])
+        mode, why = decide(b, None, cfg)
+        print(summary(b, None, mode, why))
+        return 0
+    if argv and argv[0] == '--check':
+        b = read_battery(cfg['power'])
+        ok = vr_allowed(b, cfg)
+        mode, why = decide(b, None, cfg)
+        print(('ok' if ok else 'low') + ': ' + summary(b, None, mode, why))
+        return 0 if ok else 1
+    if argv and argv[0] == '--status':
+        s = read_text(os.path.join(cfg['run'], 'state.json'))
+        print(s if s else 'no state yet')
+        return 0
+    ticks = 0
+    if len(argv) >= 2 and argv[0] == '--ticks':
+        try:
+            ticks = int(argv[1])
+        except ValueError:
+            ticks = 0
+    g = Guard(cfg)
+
+    def stop(_signum, _frame):
+        g.stopped = True
+
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        try:
+            signal.signal(sig, stop)
+        except (ValueError, OSError):
+            pass
+    g.loop(ticks)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

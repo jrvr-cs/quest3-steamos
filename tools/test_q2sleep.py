@@ -207,6 +207,7 @@ OFF = 'systemctl --no-block --job-mode=replace-irreversibly start poweroff.targe
 bat = lambda c, st='Discharging': lambda s: (s.put('/sys/class/power_supply/battery/capacity', c), s.put('/sys/class/power_supply/battery/status', st))
 s = world(script={1000: bat(5)}); s.run_standby(); assert s.ran[-1] == OFF and 1030 < s.t < 1100; check_awake(s)
 s = world(script={1000: bat(5, 'Charging'), 5000: KEY(116)}); s.run_standby(); assert OFF not in s.ran
+s = world(script={1000: lambda s: (bat(5, 'Charging')(s), s.put('/sys/class/power_supply/bq27z561-0/current_now', -2637000)), 5000: KEY(116)}); s.run_standby(); assert s.ran[-1] == OFF and 1030 < s.t < 1100
 s = world(script={1000: bat(''), 5000: KEY(116)}); s.run_standby(); assert OFF not in s.ran
 s = world(script={1000: bat(5), 1030: bat(80), 5000: KEY(116)}); s.run_standby(); assert OFF not in s.ran, 'one bad reading'
 s = world(script={3000: bat(80, 'Charging'), 6000: bat(70)}, flags={'sleepoff': 1}); s.run_standby(); assert s.ran[-1] == OFF and 9600 <= s.t < 9700

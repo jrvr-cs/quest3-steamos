@@ -889,7 +889,10 @@ class SleepSession:
         """(percent or None, runs on battery)"""
         b = self.p('/sys/class/power_supply/')
         cap = self.read_text(b + 'bq27z561-0/capacity') or self.read_text(b + 'battery/capacity') or ''
-        return int(cap) if cap.isdigit() else None, self.read_text(b + 'battery/status') == 'Discharging'
+        cur = self.read_text(b + 'bq27z561-0/current_now') or self.read_text(b + 'battery/current_now') or ''
+        # A weak charger says "Charging" while the cell still discharges (current_now negative): that is on battery too.
+        on_battery = self.read_text(b + 'battery/status') == 'Discharging' or (cur.lstrip('-').isdigit() and int(cur) < -100000)
+        return int(cap) if cap.isdigit() else None, on_battery
 
     def pressed(self, fds, ready):
         """Name of a button that went down, or None."""
