@@ -216,6 +216,7 @@ def contents():
         raise ValueError("a service that must not be found is still listed")
     paths = "".join(f"{name}={':'.join(base[name])}\n" for name in ("SYSTEM", "FIDELITY", "VENDOR", "TRACKER"))
     own = {"q2/libq2island.so": (HELPERS / "libq2island.so").read_bytes(), "q2/q2islandhost": (HELPERS / "q2islandhost").read_bytes(), "q2metapose": settings_in_memory((HELPERS / "q2metapose").read_bytes()),
+           "q2/q3camlive3": (HELPERS / "q3camlive3").read_bytes(),
            "q2/q2haptics": HERE.parent.joinpath("image", "prebuilt", "island", "q2haptics").read_bytes(), "q2/paths": paths.encode(), "island-inner.sh": text("quest3s", "island-inner.sh"),
            "q2logd.py": text("image", "src", "island", "q2logd.py"), "q2ctlinput.py": text("image", "src", "island", "q2ctlinput.py")}
     for name, data in own.items():

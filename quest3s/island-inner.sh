@@ -221,6 +221,13 @@ if [ $MODE = live ]; then
   [ -p /dev/shm/q2haptic ] || mkfifo -m 666 /dev/shm/q2haptic
   $M/q2metapose ${PID[tracking]} > /dev/null 2>&1 & LOGGERS="$LOGGERS $!"
   python3 $M/q2ctlinput.py > $O/ctlinput.txt 2>&1 & LOGGERS="$LOGGERS $!"   # only listens
+  # Quest 3 colour cameras -> /dev/shm/q3cam/live/frame.bin, which SteamVR's driver (q2hmd's IVRCameraComponent) reads as
+  # SteamVR's own camera (room view / passthrough).  Not fatal: without it the headset still tracks, just no passthrough.
+  if [ "$HEADSET" = eureka ] && [ -x $M/q2/q3camlive3 ]; then
+    mkdir -p /dev/shm/q3cam/live && chmod 777 /dev/shm/q3cam /dev/shm/q3cam/live
+    ( exec env -i $ENVIRONMENT LD_LIBRARY_PATH=$SYSTEM /usr/bin/chroot $R /q2/q3camlive3 0 cam2bridge color /proc/1/root/dev/shm/q3cam/live ) >> $O/camlive.log 2>&1 &
+    PID[camlive]=$!; log "started camlive: the colour cameras for SteamVR's room view (log $O/camlive.log)"
+  fi
   log "== live: the pose goes to /dev/shm/q2pose (state: /var/log/q3s/metapose.txt), buttons to /dev/shm/q2ctl, vibration from /dev/shm/q2haptic. Stop: systemctl stop q3s-meta"
 else log "== 75 s: put the headset on or turn it slowly in a lit room, press a button on both controllers and hold them in view"; fi
 T0=$SECONDS; told=""; taken=""; announced=0; tries=0; both=""; dead=" "; buzzing=""; BUZZ=""; tried=-10
