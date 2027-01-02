@@ -2,6 +2,17 @@
 say() { echo "quest3-auto: $*" > /dev/kmsg; }
 grep -q q3s_storage=run /proc/cmdline || exit 0
 [ ! -e /var/lib/quest3/noauto ] || { say "SteamVR does not start by itself, 'vr auto on' changes it"; exit 0; }
+# Battery guard: do not start SteamVR by itself on a low battery, or on a weak charger that cannot hold the load
+# (the charger says "Charging" while the cell still discharges).  The same check is in q3svrd's autostart.
+power=${Q3S_POWER_SUPPLY:-/sys/class/power_supply}
+battery_ok() {
+  cap=$(cat "$power/bq27z561-0/capacity" 2>/dev/null || cat "$power/battery/capacity" 2>/dev/null)
+  [ -n "$cap" ] || return 0
+  [ "$cap" -ge 30 ] && return 0
+  cur=$(cat "$power/bq27z561-0/current_now" 2>/dev/null || cat "$power/battery/current_now" 2>/dev/null)
+  [ -n "$cur" ] && [ "$cur" -ge 800000 ]
+}
+if ! battery_ok; then say "battery at ${cap:-?}% (${cur:-?} uA, $(cat "$power/battery/status" 2>/dev/null)): not starting SteamVR, charge it first"; exit 0; fi
 log=/home/steamos/.local/share/Steam/logs/console_log.txt
 before=$(cat $log 2>/dev/null | wc -l)
 ready() {
@@ -14,5 +25,6 @@ for ((second = 0; second < 75; second++)); do
   sleep 1
 done
 case "$(cat /tmp/q3svr/state 2>/dev/null)" in running | starting) say "SteamVR is there already"; exit 0 ;; esac
+if ! battery_ok; then say "battery at ${cap:-?}% (${cur:-?} uA): not starting SteamVR, charge it first"; exit 0; fi
 say "starting SteamVR, Steam $([ $second -lt 75 ] && echo "was ready after $second s" || echo "is not ready after $second s")"
 /usr/bin/vr start 2>&1 | while read -r line; do say "$line"; done
