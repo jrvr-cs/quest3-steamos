@@ -15,6 +15,7 @@ on:
       - 'quest3/src/recorder*'
       - 'quest3/src/decoder*'
       - 'quest3/src/ten.py'
+      - 'quest3/src/oldvr*'
       - 'quest3/src/stream.frag'
       - 'image/src/hmd/**'
       - 'image/src/layer/**'
@@ -149,12 +150,26 @@ jobs:
           python3 -B quest3/test_stream_shader.py
           python3 -B quest3/test_view_shader.py
           python3 -B quest3/test_stream.py
+      - name: The translator for games made for Meta's old VR system
+        run: |
+          exec > >(tee /tmp/why) 2>&1
+          trap 'sleep 1; echo "::error::$(grep -a -i -E "error|failed|wrong|assert" /tmp/why | head -n 12 | tr "\n" " ")"' ERR
+          git clone -q --depth 1 --branch release-1.1.49 https://github.com/KhronosGroup/OpenXR-SDK.git /tmp/openxr
+          ndk="$ANDROID_NDK_LATEST_HOME"/toolchains/llvm/prebuilt/linux-x86_64
+          mkdir -p /tmp/fake/android
+          cp -r "$ndk"/sysroot/usr/include/{jni.h,EGL,GLES3,KHR} /tmp/fake/
+          printf '%s\n' '#define ANDROID_LOG_INFO 4' 'int __android_log_print(int, const char *, const char *, ...);' > /tmp/fake/android/log.h
+          clang -std=gnu11 -g -fsanitize=address,undefined -fno-sanitize-recover=all -Wall -Wno-unused-parameter -DEGL_NO_X11 -I/tmp/fake -I/tmp/openxr/include -o /tmp/oldvr-check quest3/src/oldvr_check.c -lm -lpthread
+          /tmp/oldvr-check
+          "$ndk"/bin/aarch64-linux-android30-clang -std=gnu11 -O2 -Wall -s -shared -fPIC -fvisibility=hidden -Wl,--build-id=none -Wl,-z,defs -Wl,-soname,libvrapi.so -I/tmp/openxr/include -o quest3/prebuilt/oldvr.so quest3/src/oldvr.c -llog -ldl -lEGL -lGLESv3 -lm
+          readelf -Ws --dyn-syms quest3/prebuilt/oldvr.so | awk '$7 != "UND" { print $8 }' > /tmp/oldvr-has
+          for name in $(cat quest3/src/oldvr.names); do grep -qx "vrapi_$name" /tmp/oldvr-has || { echo "failed: vrapi_$name is missing"; exit 1; }; done
       - name: Put them into the repository
         run: |
           sha256sum quest3/prebuilt/*.so quest3/prebuilt/recorder-check quest3/prebuilt/decoder-check quest3/prebuilt/tracking/* quest3/prebuilt/sound/*
           git config user.name github-actions
           git config user.email 41898282+github-actions[bot]@users.noreply.github.com
-          git add quest3/prebuilt/stream-se2.spv quest3/prebuilt/stream-layered.spv quest3/prebuilt/q3nbd quest3/prebuilt/q3keep quest3/prebuilt/q3put quest3/prebuilt/driver_q2hmd.so quest3/prebuilt/libq2vrdisplay.so quest3/prebuilt/recorder.so quest3/prebuilt/recorder-check quest3/prebuilt/decoder.so quest3/prebuilt/decoder-check quest3/prebuilt/ten.h265 quest3/prebuilt/tracking quest3/prebuilt/sound
+          git add quest3/prebuilt/stream-se2.spv quest3/prebuilt/stream-layered.spv quest3/prebuilt/q3nbd quest3/prebuilt/q3keep quest3/prebuilt/q3put quest3/prebuilt/driver_q2hmd.so quest3/prebuilt/libq2vrdisplay.so quest3/prebuilt/recorder.so quest3/prebuilt/recorder-check quest3/prebuilt/decoder.so quest3/prebuilt/decoder-check quest3/prebuilt/ten.h265 quest3/prebuilt/oldvr.so quest3/prebuilt/tracking quest3/prebuilt/sound
           git diff --cached --quiet && exit 0
           git commit -m "Quest 3: programs built from the sources [skip ci]"
           git pull --rebase

@@ -131,6 +131,11 @@ if [ -f /etc/quest3-recorder.so ]; then
   cp /etc/quest3-recorder.so $NR/opt/quest3/recorder.so
   cp /etc/quest3-recorder-check $NR/opt/quest3/recorder-check
 fi
+rm -f $NR/opt/quest3/oldvr.so
+if [ -f /etc/quest3-oldvr.so ]; then
+  cp /etc/quest3-oldvr.so $NR/opt/quest3/oldvr.so
+  chmod 644 $NR/opt/quest3/oldvr.so
+fi
 cp /etc/quest3-sticks $NR/opt/quest3/sticks
 cp /etc/quest3-translator $NR/opt/quest3/translator
 cp /etc/quest3-pipe $NR/opt/quest3/pipe

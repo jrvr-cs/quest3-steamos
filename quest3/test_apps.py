@@ -119,12 +119,16 @@ class Apps(unittest.TestCase):
             with_it = subprocess.run([BASH, "-c", "export LEPTON_Q2_TURNIP=sysmem LEPTON_Q2_SWITCH=/run/android-switch; " + code], check=True, capture_output=True, text=True).stdout
             without = subprocess.run([BASH, "-c", "unset LEPTON_Q2_SWITCH LEPTON_Q2_TURNIP; " + code], check=True, capture_output=True, text=True).stdout
             usual = subprocess.run([BASH, "-c", "export LEPTON_Q2_TURNIP=sysmem LEPTON_Q2_SWITCH=; " + code], check=True, capture_output=True, text=True).stdout
+            old = subprocess.run([BASH, "-c", "export LEPTON_Q2_OLDVR=ab12; " + code], check=True, capture_output=True, text=True).stdout
         self.assertEqual(with_it.count("mount /run/android-switch /vendor/etc/turnip ro\n"), 1)
         self.assertEqual(with_it.count("debug.mesa.tu.debug.file=/vendor/etc/turnip/switch\n"), 1)
         self.assertNotIn("turnip", without)
         self.assertNotIn("mesa", without)
         self.assertNotIn("sysmem", with_it)
         self.assertEqual(usual.count("debug.mesa.tu.debug=sysmem\n"), 1)
+        self.assertNotIn("vrapi", usual + without + with_it)
+        self.assertEqual(old.count("mount /opt/quest3/oldvr.so /data/quest3/libvrapi.so ro\n"), 1)
+        self.assertEqual(old.count("ro.lepton.soreplace.ab12=/data/quest3/libvrapi.so\n"), 1)
         self.assertNotIn("turnip", usual)
 
     @unittest.skipUnless(BASH, "needs bash")
@@ -141,7 +145,7 @@ class Apps(unittest.TestCase):
     def test_waiting_for_vr_ends(self):
         script = (HERE / "steamos-apps").read_text(encoding="utf-8")
         body = re.search(r"^start\(\) \{.*?^\}\n", script, re.M | re.S)[0]
-        for log, said, never in (("I ActivityManager: Start proc 1185:com.a.b/u0a1 for", "it did not go into VR", "the app is in VR"), ("Start proc 1:com.a.b/u0 x\nxrBeginSession", "the app is in VR", "did not go into VR"), ("nothing", "it did not go into VR", "the app opened")):
+        for log, said, never in (("I ActivityManager: Start proc 1185:com.a.b/u0a1 for", "it did not go into VR", "the app is in VR"), ("Start proc 1:com.a.b/u0 x\nxrBeginSession", "the app is in VR", "did not go into VR"), ("Start proc 1:com.a.b/u0 x\nI q3oldvr : session runs", "the app is in VR", "did not go into VR"), ("Start proc 1:com.a.b/u0 x\nI q3oldvr : session waits", "did not go into VR", "the app is in VR"), ("nothing", "it did not go into VR", "the app opened")):
             with tempfile.TemporaryDirectory() as folder:
                 place = pathlib.Path(folder).as_posix()
                 tools = (f'logs="{place}"; unit=x; APPS_STEP=0; switch="{place}/s"; starter=x; pick() {{ echo /a/b.apk; }}; check() {{ :; }}; tell() {{ :; }}; note() {{ cat > /dev/null; }}; say() {{ echo "$*"; }}; systemctl() {{ :; }}; '
@@ -154,6 +158,7 @@ class Apps(unittest.TestCase):
         import pack_ramtest as port
         root = (HERE / "steamos-root").read_text(encoding="utf-8")
         self.assertIn("cp /etc/quest3-apps $NR/usr/bin/apk", root)
+        self.assertIn("cp /etc/quest3-oldvr.so $NR/opt/quest3/oldvr.so", root)
         self.assertIn("cp /etc/quest3-crash $NR/opt/quest3/crash", root)
         self.assertNotIn("leptonlog;", root.split("for name in hardware", 1)[1].split("\n", 1)[0])
         with tarfile.open(fileobj=io.BytesIO(port.apps())) as files:

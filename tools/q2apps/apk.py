@@ -26,6 +26,7 @@ LAYER = Path('/usr/share/q2quest')
 UNIT = 'q2-apk-game'
 MODEL = 'Quest 3' if Path('/etc/quest3').exists() else 'Quest 2'
 EYE_SCALE = 0.85
+OLDVR = Path('/opt/quest3/oldvr.so')
 PACK_EYES_LOADER = 'fb0a743ce293707a6d1a94e5fef2bc87b60ee8aa'
 AS_USER = ['runuser', '-u', 'steamos', '--']
 # Lepton moves itself to its own process group, which a service's main process may not do; TERM lets it close Android
@@ -62,10 +63,20 @@ def inspect_apk(path):
         loader = 'lib/arm64-v8a/libopenxr_loader.so'
         if loader in names and apk.getinfo(loader).file_size > 64 << 20:
             raise ValueError('Unusual OpenXR loader')
-        if 'lib/arm64-v8a/libvrapi.so' in names and loader not in names:
-            raise ValueError("This app uses Meta's old VR system (VrApi). SteamVR only works with apps made for OpenXR")
         quest = bool({'lib/arm64-v8a/libOVRPlugin.so', 'lib/arm64-v8a/libOculusXRPlugin.so'} & names)
         return quest, build_id(apk.read(loader)) if loader in names else ''
+
+
+def old_vr(path):
+    with zipfile.ZipFile(path) as apk:
+        names = set(apk.namelist())
+        name = 'lib/arm64-v8a/libvrapi.so'
+        if name not in names or 'lib/arm64-v8a/libopenxr_loader.so' in names:
+            return ''
+        ident = build_id(apk.read(name)) if apk.getinfo(name).file_size <= 64 << 20 else ''
+    if not ident:
+        raise ValueError("This app uses Meta's old VR system (VrApi) in a form that is not known here")
+    return ident
 
 
 def package_name(path):
@@ -216,7 +227,7 @@ def limits(text):
     return out
 
 
-def command(apk, folder, number, quest, loader, steam_env, steam_limits):
+def command(apk, folder, number, quest, loader, steam_env, steam_limits, old=''):
     env = {'HOME': HOME, 'USER': 'steamos', 'TERM': 'dumb', 'LANG': 'C.UTF-8', 'XDG_RUNTIME_DIR': '/run/user/1000',
            'SteamAppId': number, 'SteamGameId': number, 'STEAM_COMPAT_INSTALL_PATH': folder,
            'STEAM_COMPAT_DATA_PATH': STEAM / f'steamapps/compatdata/{number}',
@@ -227,6 +238,8 @@ def command(apk, folder, number, quest, loader, steam_env, steam_limits):
         env |= {'LEPTON_Q2_MODEL': MODEL, 'LEPTON_Q2_MANUFACTURER': 'Oculus'}
     if loader:
         env['LEPTON_Q2_XRLOADER'] = loader
+    if old:
+        env['LEPTON_Q2_OLDVR'] = old
     if os.environ.get('LEPTON_Q2_SWITCH'):
         env['LEPTON_Q2_SWITCH'] = os.environ['LEPTON_Q2_SWITCH']
     env['LEPTON_Q2_TURNIP'] = os.environ.get('LEPTON_Q2_TURNIP') or 'nofdm'
@@ -270,9 +283,11 @@ def launch(path):
         raise RuntimeError('Install "Lepton Development" from your Steam library first')
     # the user's file is only read as that user
     out = sp.run([*AS_USER, sys.executable, '-B', __file__, '--inspect', str(path)], text=True, capture_output=True)
-    found = re.fullmatch(r'([01]) ([0-9a-f]{0,64}) ([A-Za-z0-9_.]*)\n', out.stdout)
+    found = re.fullmatch(r'([01]) ([0-9a-f]{0,64}) ([A-Za-z0-9_.]*) ([0-9a-f]{0,64})\n', out.stdout)
     if out.returncode or not found:
         raise ValueError(out.stderr.strip()[-200:] or 'Could not read this app')
+    if found[4] and not OLDVR.is_file():
+        raise RuntimeError("This app uses Meta's old VR system (VrApi), and the translator for it is not in this build")
     steam = sp.run(['pgrep', '-ox', 'steam'], text=True, capture_output=True).stdout.strip()
     if not steam:
         raise RuntimeError('Steam is not running')
@@ -293,7 +308,7 @@ def launch(path):
     print(f'extra data: {len(files)} files, {sum(x.stat().st_size for x in files) >> 20} MB, for {found[3] or "an unknown name"}', flush=True)
     env = dict(x.split('=', 1) for x in Path(f'/proc/{steam}/environ').read_bytes().decode(errors='replace').split('\0') if '=' in x)
     sp.run(command(folder / 'game.apk', folder, number, oculus or found[1] == '1', found[2], env,
-                   limits(Path(f'/proc/{steam}/limits').read_text())), check=True)
+                   limits(Path(f'/proc/{steam}/limits').read_text()), found[4]), check=True)
 
 
 def take_request():
@@ -312,7 +327,7 @@ def main():
     args = parser.parse_args()
     if args.inspect:
         quest, loader = inspect_apk(args.apk)
-        print(int(quest), loader, package_name(args.apk))
+        print(int(quest), loader, package_name(args.apk), old_vr(args.apk))
         return
     if not (Path('/etc/quest3').exists() or 'androidboot.hardware=hollywood' in Path('/proc/cmdline').read_text().split()) or os.getuid():
         parser.error('Run as root on a headset')

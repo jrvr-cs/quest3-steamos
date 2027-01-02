@@ -40,7 +40,7 @@ tell() {
   find "$lepton" -maxdepth 3 \( -name '*.sh' -o -name lepton \) -type f -exec grep -n -i 'obb' {} + 2>/dev/null | head -n 25 | note
   tail -n 15 $logs/watch.txt 2>/dev/null | note
   tail -n 15 $logs/*-relay.log 2>/dev/null | note
-  cat $logs/*-logcat.log 2>/dev/null | grep -a -i -E 'FATAL EXCEPTION|AndroidRuntime|openxr|steamvr|vulkan|turnip|gralloc|MESA|q2quest|Start proc|Fatal signal|>>> ' | grep -a -v ' F DEBUG .* name: .*:[a-z$]*[0-9] ' | tail -n 60 | note
+  cat $logs/*-logcat.log 2>/dev/null | grep -a -i -E 'FATAL EXCEPTION|AndroidRuntime|openxr|steamvr|vulkan|turnip|gralloc|MESA|q2quest|q3oldvr|Start proc|Fatal signal|>>> ' | grep -a -v ' F DEBUG .* name: .*:[a-z$]*[0-9] ' | tail -n 60 | note
   python3 /opt/quest3/crash $logs/*-logcat.log 2>&1 | note
   mkdir -p /var/lib/quest3
   cat $logs/*-logcat.log 2>/dev/null | gzip > /var/lib/quest3/apps-logcat.gz
@@ -85,7 +85,7 @@ start() {
     sleep ${APPS_STEP:-5}
     systemctl is-active -q $unit || { say "it ended after $((n * 5 + 5)) s"; tell; return 1; }
     if [ -z "$state" ] && pgrep -f 'conmon .*-n lepton-' > /dev/null; then state=android; say "Android starts"; fi
-    if grep -a -q 'xrBeginSession\|XR_SESSION_STATE_FOCUSED\|VRApplication_Scene' $logs/*-logcat.log 2>/dev/null; then
+    if grep -a -q 'q3oldvr.*session runs\|xrBeginSession\|XR_SESSION_STATE_FOCUSED\|VRApplication_Scene' $logs/*-logcat.log 2>/dev/null; then
       say "the app is in VR after $((n * 5 + 5)) s"
       sleep $((2 * ${APPS_STEP:-5}))
       break
