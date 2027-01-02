@@ -37,13 +37,9 @@ Details and open points: [docs/Quest3-Status.md](docs/Quest3-Status.md).
 
 ## Starting it
 
-For Quest 3 RAM boot or backup, use the [standalone desktop app](app/README.md).
-The `build-quest3-installer` workflow produces `quest3-steamos-app.exe` for
-Windows and `Quest3-SteamOS-x86_64.AppImage` for Linux. Both include Python,
-ADB and fastboot. Tagged releases download the model files during setup.
-Quest 3S backup is experimental. Quest 3S SteamOS boot is unavailable in the app.
-
 On Windows, `python quest3\installer.py` (needs `python -m pip install pillow zstandard`) opens a window that downloads and copies what is needed and starts SteamOS. It can also back up Quest OS and put SteamOS on the headset.
+
+The newer [desktop app](app/README.md) for Windows and Linux needs no Python. It prepares the files, backs up Quest OS and starts SteamOS from memory on a Quest 3. It does not put SteamOS on the headset: its button **Open the Quest 3 installer** opens the program above for that. It has not been tried with a headset yet. Backup of a Quest 3S is experimental.
 
 ## Quest games
 

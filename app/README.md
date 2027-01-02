@@ -41,6 +41,16 @@ For a backup, enter an absolute folder path. The default is
 backup folder when moving machines. The older Python installer looks for
 backups under `quest3/backups` by default.
 
+**Open the Quest 3 installer** starts the full installer in its own window. It puts
+SteamOS on a Quest 3 and brings Quest OS back. The app looks for
+`Quest3-SteamOS.exe` in its own folder, then for `quest3/installer.py` in the project.
+
+The app has its own data folder. It does not know about SteamOS that another copy put
+on the headset, so it asks before a RAM boot. Use the copy that did it instead.
+
+Files with the names from before this version (`Image`, `modules.tar.gz`,
+`q2gl.tar.gz`, `q3smodules.tar.gz`) still work in the parts folders.
+
 For a Quest 3 RAM boot, choose **Prepare**, then **Start SteamOS**. Review
 the full confirmation in the app. Keep the app and USB cable connected while
 SteamOS uses the PC disk. **End SteamOS session** asks the disk server to shut
