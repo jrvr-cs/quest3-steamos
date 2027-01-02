@@ -5514,7 +5514,7 @@ class Stops:
             when = now - (newest - x.systime); pose = tuple(x.pose.m) if x.pose.valid else None
             if s.before:
                 index, began, was = s.before; s.missed += x.index - index - 1
-                if x.index == index + 1 and x.systime - began > 0.07: s.stop(when, 'SteamVR started no picture for %.0f ms' % (1000 * (x.systime - began)))
+                if x.index == index + 1 and 0.07 < x.systime - began < now - s.begin: s.stop(when, 'SteamVR started no picture for %.0f ms' % (1000 * (x.systime - began)))
                 same = pose is None or pose == was
                 if s.still >= 10 and not same: s.stop(when, s.held())
                 s.still = s.still + 1 if same else 0; s.lost = s.lost + (pose is None) if same else 0
@@ -5536,6 +5536,62 @@ class Stops:
         if s.still >= 10: s.stop(now, s.held() + ', until the end')
         s.report(now); s.begin = None
 stops = Stops()
+def compositor(proc='/proc'):
+    for n in os.listdir(proc):
+        try:
+            if n.isdigit() and open('%s/%s/comm' % (proc, n)).read().strip() == 'vrcompositor': return n
+        except OSError: pass
+class Plain:
+    BLOCK, SETTLE, ROUNDS = 15, 3, 6
+    def __init__(p, mark='/var/lib/q2/gametune/plain', send=None, who=compositor, say=None):
+        p.mark, p.who, p.say = mark, who, say or log
+        p.send = send or (lambda: mailbox(b'vrcompositor_mailbox', b'{"type":"async_mode_toggle"}')); p.round = None
+        try:
+            owner, plain = open(mark).read().split()
+            if owner == who() and plain == '1': p.send(); p.say('measured drawing: switched back after a restart of this program')
+            if owner == who(): os.unlink(mark)
+        except (OSError, ValueError): pass
+    def start(p, now):
+        p.round = 0; p.last = 0; p.looked = 0.0; p.plain = p.over = False; p.seen = {False: [0, 0], True: [0, 0]}; p.owner = p.who()
+        try: p.barred = open(p.mark).read().split()[1:] == ['1']
+        except OSError: p.barred = False
+        if p.barred: p.say('measured drawing: SteamVR ended during the last try, left alone until: stream on'); p.over = True
+        elif not p.owner: p.say('measured drawing: SteamVR\'s drawing program was not found, left alone'); p.over = True
+        p.since = now
+    def turn(p, now, plain):
+        if plain != p.plain:
+            with open(p.mark, 'w') as f: f.write('%s %d' % (p.owner, plain)); f.flush(); os.fsync(f.fileno())
+            try: p.send()
+            except OSError as e: p.say('measured drawing: the switch was not taken (%s)' % e); p.over = True; return False
+            p.plain = plain
+        p.since = now; return True
+    def told(p, why): p.say('measured drawing, %s: pictures not shown, as before %d of %d, plain %d of %d' % (why, *p.seen[False][::-1], *p.seen[True][::-1]))
+    def step(p, now, read):
+        if p.round is None: p.start(now)
+        if p.over or now - p.looked < 1: return
+        p.looked = now
+        if p.who() != p.owner: p.say('measured drawing: SteamVR ended while it drew %s' % ('plain' if p.plain else 'as before')); p.over = True; return
+        fr = [x for x in sorted(read(128), key=lambda x: x.index)[:-4] if x.index > p.last]
+        if not fr: return
+        p.last = fr[-1].index
+        if p.round > p.ROUNDS: return
+        if now - p.since > p.SETTLE: p.seen[p.plain][0] += len(fr); p.seen[p.plain][1] += sum(not x.presents for x in fr)
+        if now - p.since < p.BLOCK: return
+        p.round += 1; p.told('round %d was %s' % (p.round, 'plain' if p.plain else 'as before'))
+        if p.round < p.ROUNDS: p.turn(now, not p.plain); return
+        p.round += 1; (a, b), (c, d) = p.seen[False], p.seen[True]; better = a and c and d / c < 0.7 * b / a
+        if p.turn(now, bool(better)): p.say('measured drawing: %s until the stream ends' % ('plain' if better else 'as before'))
+    def leave(p, now):
+        if p.round is None: return
+        if not p.barred:
+            if p.seen[False][0]: p.told('the stream is over')
+            same = p.owner and p.who() == p.owner
+            if same and p.plain: p.turn(now, False)
+            if same and not p.plain:
+                try: os.unlink(p.mark)
+                except OSError: pass
+        p.round = None
+plain = Plain()
 def where_report():
     if not power_menu: return
     for origin, name in ((0, 'seated'), (1, 'standing'), (2, 'raw')):
@@ -5665,6 +5721,8 @@ def step():
     if timings:
         try: stops.step(time.monotonic(), frames) if os.path.exists(STREAM) else stops.leave(time.monotonic())
         except Exception as e: log('measured stop: %s' % e)
+        try: plain.step(time.monotonic(), frames) if os.path.exists(STREAM) else plain.leave(time.monotonic())
+        except Exception as e: log('measured drawing: %s' % e); plain.over = True
     if timings and time.time() - t_timing > (10 if os.path.exists('/tmp/q2dashreq') or os.path.exists(STREAM) else 60):      # often only for the benchmarks
         t_timing = time.time()
         try:

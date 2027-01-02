@@ -142,7 +142,7 @@ class Stream(unittest.TestCase):
 
     def test_ten_bits_are_tried_in_the_headset(self):
         self.assertIn("decode ten $here/ten.h265 1280 736", SCRIPT)
-        self.assertLess(SCRIPT.index("  ten_bits\n  watch"), SCRIPT.index("decodes streams until"))
+        self.assertLess(SCRIPT.index("  ten_bits\n  rm -f /var/lib/q3s/gametune/plain\n  watch"), SCRIPT.index("decodes streams until"))
         self.assertIn("cp /etc/quest3-ten.h265 $NR/opt/quest3/ten.h265", (HERE / "steamos-root").read_text(encoding="utf-8"))
         self.assertIn('"ten.h265"', (HERE / "image.py").read_text(encoding="utf-8"))
         self.assertNotIn("QUEST3_STREAM_WAIT", (HERE / "stream-env").read_text(encoding="utf-8"))

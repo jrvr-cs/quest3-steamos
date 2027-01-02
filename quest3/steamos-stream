@@ -96,6 +96,7 @@ say "making test pictures with the encoder, then decoding them"
 if prepare && decode plain /tmp/quest3-small.h265 1280 736 && decode plain /tmp/quest3-large.h265 2880 1600 && decode packed /tmp/quest3-large.h265 2880 1600; then
   [ "$(cat /proc/sys/net/core/rmem_max)" -ge 8388608 ] || echo 8388608 > /proc/sys/net/core/rmem_max
   ten_bits
+  rm -f /var/lib/q3s/gametune/plain
   watch
   say "the video chip decodes streams until SteamOS restarts"
   cable

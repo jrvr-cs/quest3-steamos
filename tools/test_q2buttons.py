@@ -303,7 +303,22 @@ with tempfile.TemporaryDirectory() as tmp:
     def broken(): raise ValueError('x')
     g['request'] = broken; g['step'](); assert g['power_menu'] is pm and got[-1][0] == '5', 'the power menu stays'
     g.update(mm=b'x' * 200, oss=False); g['step'](); assert got[-2] == b'x' * 200; g['oss'] = True; g['step'](); assert got[-2] is None
-said = []; g = dict(log=said.append)
+said = []; drawn = []; g = dict(log=said.append)
+def drawing(good, ends=None, seconds=130, mark=''):
+    d = tempfile.mkdtemp(); m = Path(d, 'plain'); lines, sent, pics, t = [], [], [], [0.0]; g['os'] = os; g['mailbox'] = None
+    if mark: m.write_text(mark)
+    exec('class Plain' + dash.split('\nclass Plain', 1)[1].split('\nplain = Plain()', 1)[0], dict(os=os, log=lines.append, mailbox=None, compositor=None), g)
+    p = g['Plain'](str(m), lambda: sent.append(t[0]), lambda: None if ends and t[0] > ends else '77', lines.append)
+    for n in range(seconds * 10):
+        t[0] = n / 10
+        for k in range(7): pics.append(types.SimpleNamespace(index=len(pics), presents=int(len(pics) % (50 if len(sent) % 2 and good else 6) > 0)))
+        p.step(t[0], lambda c: pics[-c:])
+    state = len(sent) % 2; p.leave(t[0]); drawn.extend(lines); return lines, sent, state, m.exists()
+lines, sent, state, left = drawing(True); assert state == 1 and len(sent) % 2 == 0 and not left and any('plain until the stream ends' in x for x in lines), lines
+lines, sent, state, left = drawing(False); assert state == 0 and len(sent) % 2 == 0 and not left and any('as before until the stream ends' in x for x in lines), lines
+lines, sent, state, left = drawing(True, ends=20); assert len(sent) == 1 and left and 'ended while it drew plain' in lines[-2] + lines[-1], lines
+lines, sent, state, left = drawing(True, mark='5 1'); assert not sent and left and 'left alone' in lines[0], lines
+lines, sent, state, left = drawing(True, seconds=20, mark='77 1'); assert sent[0] == 0.0 and len(sent) == 3 and not left, (lines, sent)
 exec('CHOICE = ' + dash.split('\nCHOICE = ', 1)[1].split('\ndef where_report', 1)[0], g)
 shows = ([1] * 6 + [2] + [1] * 4 + [0]) * 11
 g['choice_report']([types.SimpleNamespace(index=n + 1000, presents=c, vsyncsReady=n % 12 > 5, vsyncsToFirstView=1, mispresented=n % 12 < 6, newPosesReady=-5.2, newFrameReady=-5.1, compUpdateStart=8.5, compUpdateEnd=13.5, compRenderStart=8.6, totalRenderGpu=5.5, compCpu=1.4, presentCallCpu=0.2) for n, c in reversed(list(enumerate(shows[:128])))])
@@ -319,6 +334,7 @@ assert ' 0 times by more than 1 ms, 0 times by a whole refresh, number went back
 assert ' 0 times by a whole' not in bad, bad
 def watched(bad):
     t, lines, sums, pics = [0.0], [], [0.0, 0.0], []; w = g['Stops'](lambda: list(sums), lines.append); n = 0
+    pics.append(types.SimpleNamespace(index=0, systime=-66.0, presents=1, pose=types.SimpleNamespace(valid=True, m=[1.0, -1] + [0.0] * 10)))
     while t[0] < 75:
         held = bad == 'check' and 29.95 < t[0] < 30.05
         for _ in range(int((1.0 if held else 0.1) / 0.0139)):
@@ -337,5 +353,6 @@ for bad, word in (('long', 'stayed for 9 refreshes'), ('late', 'no picture for 2
 with tempfile.TemporaryDirectory() as d:
     Path(d, 'net').write_text('Inter-| Receive\n face |bytes packets\n  usb0: 700 2 0\n    lo: 50 1 0\n wlan0: 30 1 0\n'); Path(d, 'chip').write_text('      CPU0 CPU1\n 206: 5 6 GICv3 206 Level msm-vidc\n 207: 9 9 GICv3 207 Level other\n')
     assert g['arrived'](d + '/net', d + '/chip')== [730, 217], 'bytes received, interrupts'
+said += drawn
 assert all(any(w in x for w in words) and len(x) < 880 for x in said), [len(x) for x in said]
 print('ok')
