@@ -9580,7 +9580,7 @@ if [ -f "$LL/mounting.sh" ]; then
     if ! grep -q 'q2: quest layer' "$LL/mounting.sh" && grep -q 'podman_mount_entry "/dev/kgsl-3d0" "/dev/kgsl-3d0" rw' "$LL/mounting.sh"; then
       awk '{print} /podman_mount_entry "\/dev\/kgsl-3d0" "\/dev\/kgsl-3d0" rw/ && !d {d=1
         print "        if [[ -n \"${LEPTON_Q2_XRLOADER:-}\" && -e /usr/share/q2quest/XrApiLayer_Q2_quest.json ]]; then podman_mount_entry /usr/share/q2quest/XrApiLayer_Q2_quest.json /vendor/etc/openxr/1/api_layers/implicit.d/XrApiLayer_Q2_quest.json ro; podman_mount_entry /usr/share/q2quest/libXrApiLayer_Q2_quest.so /data/q2quest/libXrApiLayer_Q2_quest.so ro; fi  # q2: quest layer"
-        print "        if [[ -n \"${LEPTON_Q2_OLDVR:-}\" ]]; then podman_mount_entry /opt/quest3/oldvr.so /data/quest3/libvrapi.so ro; fi"
+        print "        if [[ -n \"${LEPTON_Q2_OLDVR:-}\" ]]; then podman_mount_entry /opt/quest3/oldvr.so /data/quest3/libvrapi.so ro; if [[ -e /opt/quest3/systemactivities.apk ]]; then podman_mount_entry /opt/quest3/systemactivities.apk /vendor/app/Q3OldVr/Q3OldVr.apk ro; fi; fi"
         print "        if [[ -n \"${LEPTON_Q2_SWITCH:-}\" ]]; then podman_mount_entry \"${LEPTON_Q2_SWITCH}\" /vendor/etc/turnip ro; fi"}' \
         "$LL/mounting.sh" > "$LL/mounting.sh.q2tmp" && mv "$LL/mounting.sh.q2tmp" "$LL/mounting.sh" && chmod 755 "$LL/mounting.sh" && LP="$LP quest-layer"
     fi

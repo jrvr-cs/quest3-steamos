@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.oculus.systemactivities" android:versionCode="1" android:versionName="stand-in">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="29" />
+    <application android:hasCode="false" android:label="Stand-in for old VR games" />
+</manifest>

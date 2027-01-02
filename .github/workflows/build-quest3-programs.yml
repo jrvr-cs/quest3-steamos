@@ -16,6 +16,7 @@ on:
       - 'quest3/src/decoder*'
       - 'quest3/src/ten.py'
       - 'quest3/src/oldvr*'
+      - 'quest3/src/systemactivities/**'
       - 'quest3/src/stream.frag'
       - 'image/src/hmd/**'
       - 'image/src/layer/**'
@@ -164,12 +165,28 @@ jobs:
           "$ndk"/bin/aarch64-linux-android30-clang -std=gnu11 -O2 -Wall -s -shared -fPIC -fvisibility=hidden -Wl,--build-id=none -Wl,-z,defs -Wl,-soname,libvrapi.so -I/tmp/openxr/include -o quest3/prebuilt/oldvr.so quest3/src/oldvr.c -llog -ldl -lEGL -lGLESv3 -lm
           readelf -Ws --dyn-syms quest3/prebuilt/oldvr.so | awk '$7 != "UND" { print $8 }' > /tmp/oldvr-has
           for name in $(cat quest3/src/oldvr.names); do grep -qx "vrapi_$name" /tmp/oldvr-has || { echo "failed: vrapi_$name is missing"; exit 1; }; done
+      - name: The stand-in for Meta's system app that old VR games look for
+        run: |
+          exec > >(tee /tmp/why) 2>&1
+          trap 'sleep 1; echo "::error::$(tail -n 12 /tmp/why | tr "\n" " ")"' ERR
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          out=quest3/prebuilt/systemactivities.apk
+          if [ ! -f $out ]; then
+            "$tools"/aapt2 link -o /tmp/plain.apk -I "$(ls "$ANDROID_HOME"/platforms/*/android.jar | sort -V | tail -n 1)" --manifest quest3/src/systemactivities/AndroidManifest.xml
+            "$tools"/zipalign -f 4 /tmp/plain.apk /tmp/aligned.apk
+            keytool -genkeypair -keystore /tmp/once.jks -storepass onlyonce -keypass onlyonce -alias once -keyalg RSA -keysize 2048 -validity 20000 -dname "CN=Stand-in"
+            "$tools"/apksigner sign --ks /tmp/once.jks --ks-pass pass:onlyonce --v1-signing-enabled true --v2-signing-enabled true --v4-signing-enabled false --out $out /tmp/aligned.apk
+          fi
+          "$tools"/apksigner verify --min-sdk-version 26 $out
+          "$tools"/aapt2 dump badging $out > /tmp/badging
+          grep -q "package: name='com.oculus.systemactivities'" /tmp/badging
+          if unzip -l $out | grep -q '\.dex$'; then echo "it has code"; exit 1; fi
       - name: Put them into the repository
         run: |
           sha256sum quest3/prebuilt/*.so quest3/prebuilt/recorder-check quest3/prebuilt/decoder-check quest3/prebuilt/tracking/* quest3/prebuilt/sound/*
           git config user.name github-actions
           git config user.email 41898282+github-actions[bot]@users.noreply.github.com
-          git add quest3/prebuilt/stream-se2.spv quest3/prebuilt/stream-layered.spv quest3/prebuilt/q3nbd quest3/prebuilt/q3keep quest3/prebuilt/q3put quest3/prebuilt/driver_q2hmd.so quest3/prebuilt/libq2vrdisplay.so quest3/prebuilt/recorder.so quest3/prebuilt/recorder-check quest3/prebuilt/decoder.so quest3/prebuilt/decoder-check quest3/prebuilt/ten.h265 quest3/prebuilt/oldvr.so quest3/prebuilt/tracking quest3/prebuilt/sound
+          git add quest3/prebuilt/stream-se2.spv quest3/prebuilt/stream-layered.spv quest3/prebuilt/q3nbd quest3/prebuilt/q3keep quest3/prebuilt/q3put quest3/prebuilt/driver_q2hmd.so quest3/prebuilt/libq2vrdisplay.so quest3/prebuilt/recorder.so quest3/prebuilt/recorder-check quest3/prebuilt/decoder.so quest3/prebuilt/decoder-check quest3/prebuilt/ten.h265 quest3/prebuilt/oldvr.so quest3/prebuilt/systemactivities.apk quest3/prebuilt/tracking quest3/prebuilt/sound
           git diff --cached --quiet && exit 0
           git commit -m "Quest 3: programs built from the sources [skip ci]"
           git pull --rebase

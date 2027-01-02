@@ -286,7 +286,7 @@ def launch(path):
     found = re.fullmatch(r'([01]) ([0-9a-f]{0,64}) ([A-Za-z0-9_.]*) ([0-9a-f]{0,64})\n', out.stdout)
     if out.returncode or not found:
         raise ValueError(out.stderr.strip()[-200:] or 'Could not read this app')
-    if found[4] and not OLDVR.is_file():
+    if found[4] and not (OLDVR.is_file() and OLDVR.with_name('systemactivities.apk').is_file()):
         raise RuntimeError("This app uses Meta's old VR system (VrApi), and the translator for it is not in this build")
     steam = sp.run(['pgrep', '-ox', 'steam'], text=True, capture_output=True).stdout.strip()
     if not steam:
