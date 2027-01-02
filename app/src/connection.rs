@@ -521,6 +521,19 @@ pub fn start(ui: &Main, config: adb::Config) -> Monitor {
             }
         }
     });
+    let weak = ui.as_weak();
+    app.on_open_quest3_installer(move || {
+        if let Some(ui) = weak.upgrade() {
+            let app = ui.global::<App>();
+            app.set_flash(
+                match crate::launch::open_quest3_installer() {
+                    Ok(()) => "Opened quest3/installer.py in its own window. Use its \"Back up Quest OS\" button first.".to_string(),
+                    Err(error) => error,
+                }
+                .into(),
+            );
+        }
+    });
     Monitor {
         _timer: timer,
         requests,

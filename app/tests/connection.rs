@@ -61,6 +61,11 @@ fn live_states_selection_disconnect_and_operation_boundaries() {
         app.get_install_stages().row_count() > 0,
         "the planned pipeline lists its stages"
     );
+    assert_eq!(
+        app.get_model(),
+        "3S",
+        "a Quest 3S must not show the real Quest 3 installer's launch button"
+    );
     app.invoke_back();
     assert_eq!(gui::current(&ui), Page::Checks);
     let request = state.begin_device_check(&ui).unwrap();

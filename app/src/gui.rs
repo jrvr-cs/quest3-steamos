@@ -518,6 +518,12 @@ fn bind(ui: &Main) {
         }
     });
     let weak = ui.as_weak();
+    app.on_open_quest3_installer(move || {
+        if let Some(ui) = weak.upgrade() {
+            action(&ui, "open-quest3-installer", 0);
+        }
+    });
+    let weak = ui.as_weak();
     app.on_do_backup(move || {
         if let Some(ui) = weak.upgrade() {
             action(&ui, "do-backup", 0);
