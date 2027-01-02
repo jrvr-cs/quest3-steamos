@@ -32,14 +32,14 @@ jobs:
             gcc-14 -O2 -fPIC -c $p.c -o $p.o
           done
           g++-14 -std=c++20 -O2 -fPIC -shared -DGLM_ENABLE_EXPERIMENTAL -Iheaders/include -Isubprojects/vkroots -Ilayer -Isrc \
-            layer/VkLayer_FROG_gamescope_wsi.cpp swapchain.o limiter.o -o ../libVkLayer_FROG_gamescope_wsi_aarch64.so \
+            layer/VkLayer_FROG_gamescope_wsi.cpp swapchain.o limiter.o -o ../libVkLayer_FROG_gamescope_wsi_aarch64-Quest3S.so \
             -Wl,--no-undefined -lwayland-client -lX11 -lX11-xcb -lxcb-composite -lxcb
-          cd ..; strip libVkLayer_FROG_gamescope_wsi_aarch64.so
-          nm -D --defined-only libVkLayer_FROG_gamescope_wsi_aarch64.so | grep vkNegotiateLoaderLayerInterfaceVersion
-          objdump -T libVkLayer_FROG_gamescope_wsi_aarch64.so | grep -oE "(GLIBC|GLIBCXX)_[0-9.]+" | sort -uV | tail -3
-          ls -l libVkLayer_FROG_gamescope_wsi_aarch64.so; sha256sum libVkLayer_FROG_gamescope_wsi_aarch64.so
+          cd ..; strip libVkLayer_FROG_gamescope_wsi_aarch64-Quest3S.so
+          nm -D --defined-only libVkLayer_FROG_gamescope_wsi_aarch64-Quest3S.so | grep vkNegotiateLoaderLayerInterfaceVersion
+          objdump -T libVkLayer_FROG_gamescope_wsi_aarch64-Quest3S.so | grep -oE "(GLIBC|GLIBCXX)_[0-9.]+" | sort -uV | tail -3
+          ls -l libVkLayer_FROG_gamescope_wsi_aarch64-Quest3S.so; sha256sum libVkLayer_FROG_gamescope_wsi_aarch64-Quest3S.so
 
       - uses: actions/upload-artifact@v4
         with:
           name: q3s-gamescope-layer
-          path: libVkLayer_FROG_gamescope_wsi_aarch64.so
+          path: libVkLayer_FROG_gamescope_wsi_aarch64-Quest3S.so

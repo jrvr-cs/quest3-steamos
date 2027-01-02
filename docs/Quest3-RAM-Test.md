@@ -1219,7 +1219,7 @@ The mouse's traces: Xvfb draws the pointer into the desktop's picture, and `q2gp
 | `q2gpuwarp` in `init` | Draws the desktop for the lenses, with the numbers of `quest3/src/lens.h` |
 | `quest3/steamos.py` | Serves the disk. Changes go to `quest3/steamos/rootfs.img.changes`, Valve's image is never changed. Delete that file for a fresh SteamOS |
 | `quest3/window.py` | The desktop in a window on the PC, with mouse and keyboard (the base's `tools/q3s_remote.py`) |
-| `quest3/parts/q2gl.tar.gz` | Mesa for the desktop, workflow `build-mesa-gl` at Mesa `4e1e469`, the version the base was tested with |
+| `quest3/parts/q2gl-Quest3.tar.gz` | Mesa for the desktop, workflow `build-mesa-gl` at Mesa `4e1e469`, the version the base was tested with |
 
 Why the connector is in every commit: Meta's driver forgets at each commit which plane belongs to which panel (`sde_plane_duplicate_state` sets `layout` to none), and works it out again only when the commit has a connector whose topology uses four mixers (`_sde_crtc_check_plane_layout`, `sde_rm_topology_is_group`). `quest3/test_display.py` holds the display program to that rule.
 
@@ -1267,7 +1267,7 @@ To note, one eye at a time: the letter and colour, the number at the very top, w
 
 | Step | Result |
 | --- | --- |
-| GitHub workflow `build-quest3-kernel` | Artifact `quest3-kernel`: `Image`, `modules.tar.gz`, `release.txt`, `SHA256SUMS`. Unpack it into `quest3/parts` |
+| GitHub workflow `build-quest3-kernel` | Artifact `quest3-kernel`: `Image-Quest3`, `modules-Quest3.tar.gz`, `release-Quest3.txt`, `SHA256SUMS`. Unpack it into `quest3/parts` |
 | `python quest3\image.py` | `quest3/ram-test.img` |
 | `python quest3\boot.py` | Checks headset and image, asks, starts it from RAM, saves the report in `quest3/logs` |
 

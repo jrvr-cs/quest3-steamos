@@ -6,7 +6,7 @@ name: build-mesa-gl
 # Contents: OpenGL/GLX (glvnd) + EGL with llvmpipe, softpipe, zink and freedreno (native Adreno GL - needs the msm
 # kernel driver, q2msm; also gives GBM msm_dri.so for Xwayland/glamor); Vulkan: turnip (freedreno, kgsl+msm) and lavapipe.
 # LLVM is linked statically, so the headset needs no extra LLVM library.
-# Result: artifact "q2gl-aarch64" -> q2gl.tar.gz, paths relative to /opt/q2gl.
+# Result: artifact "q2gl-aarch64" -> q2gl-Quest3.tar.gz and q2gl-Quest3S.tar.gz (the same file), paths relative to /opt/q2gl.
 
 on:
   workflow_dispatch:
@@ -93,11 +93,14 @@ jobs:
 
       - name: Pack
         run: |
-          tar -C "$GITHUB_WORKSPACE/stage/opt/q2gl" -czf q2gl.tar.gz .
-          ls -l q2gl.tar.gz
+          tar -C "$GITHUB_WORKSPACE/stage/opt/q2gl" -czf q2gl-Quest3.tar.gz .
+          cp q2gl-Quest3.tar.gz q2gl-Quest3S.tar.gz
+          ls -l q2gl-Quest3*.tar.gz
 
       - uses: actions/upload-artifact@v4
         with:
           name: q2gl-aarch64
-          path: q2gl.tar.gz
+          path: |
+            q2gl-Quest3.tar.gz
+            q2gl-Quest3S.tar.gz
           retention-days: 14

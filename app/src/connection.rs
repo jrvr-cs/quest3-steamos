@@ -379,7 +379,7 @@ pub fn live_copy(ui: &Main) {
 pub fn initialize(ui: &Main) {
     let app = ui.global::<App>();
     app.set_live(true);
-    app.set_version("0.1.0 · device detection".into());
+    app.set_version(concat!(env!("APP_VERSION"), " · device detection").into());
     app.set_known(false);
     app.set_battery("".into());
     app.set_storage("".into());
@@ -505,6 +505,9 @@ pub fn start(ui: &Main, config: adb::Config) -> Monitor {
             if let Some(request) = shared.borrow_mut().next(&ui) {
                 let _ = checks.send(Request::Check(request));
             }
+            if gui::current(&ui) == Page::Installing {
+                crate::parts::fetch(&ui);
+            }
         }
     });
     let weak = ui.as_weak();
@@ -524,6 +527,10 @@ pub fn start(ui: &Main, config: adb::Config) -> Monitor {
     let weak = ui.as_weak();
     app.on_open_quest3_installer(move || {
         if let Some(ui) = weak.upgrade() {
+            if crate::parts::busy() {
+                ui.global::<App>().set_flash("Still downloading this release's files. Open the installer when that is done.".into());
+                return;
+            }
             ui.global::<App>().set_flash("Opening the installer…".into());
         }
         let weak = weak.clone();

@@ -6,13 +6,13 @@ The image is only for `fastboot boot`, never for `fastboot flash`. Quest OS stay
 
 ## The image
 
-1. Run the workflow `build-quest3s-kernel`. Its artifact has `Image` and `q3smodules.tar.gz`.
+1. Run the workflow `build-quest3s-kernel`. Its artifact has `Image-Quest3S` and `q3smodules-Quest3S.tar.gz`.
 2. Get `boot.img` and `vendor/firmware` out of the Quest OS firmware that is installed on the headset.
 3. Use `quest3/prebuilt/q3nbd`, or compile `quest3s/q3nbd.c`.
 4. Take `boot_steamos_usb.img` from a release of [the Quest 2 port](https://github.com/Pubert-CS/quest2-steamos). It is not in this repository.
 
 ```
-python quest3s/pack_ramtest.py --stock boot.img --base boot_steamos_usb.img --out boot_q3s_ramtest.img --kernel Image --modules q3smodules.tar.gz --firmware <vendor/firmware> --steamos quest3/prebuilt/q3nbd
+python quest3s/pack_ramtest.py --stock boot.img --base boot_steamos_usb.img --out boot_q3s_ramtest.img --kernel Image-Quest3S --modules q3smodules-Quest3S.tar.gz --firmware <vendor/firmware> --steamos quest3/prebuilt/q3nbd
 ```
 
 `tools/q3s_serve.py` then gives the headset its disk over the USB cable. The other options are at the top of `quest3s/pack_ramtest.py`.
@@ -49,6 +49,6 @@ tar -czf direct.tgz --mode=755 lib/libq3sdirect.so
 
 Give `direct.tgz` to `quest3s/pack_ramtest.py` with `--add`. Without it the desktop works too, with the pictures going through Xvfb.
 
-gamescope's own Vulkan layer comes from the workflow `build-q3s-gamescope-layer.yml` (release 3.17.4, only the layer; SteamOS's gamescope 3.16.30 stays). Put its file into an archive as `lib/libVkLayer_FROG_gamescope_wsi_aarch64.so` and give that to `pack_ramtest.py` with `--add` too. `quest3s/steamos-root.sh` puts it into `/opt/q3s/vulkan/wayland`, only for Wayland programs, which crash with SteamOS's: `VK_IMPLICIT_LAYER_PATH=/opt/q3s/vulkan/wayland <program>`. SteamOS's stays the normal one, because Steam's desktop screen is black with the newer one. Why: the old layer handles the program's window events in the middle of `vkQueuePresentKHR`, so a program that then makes new pictures loses the ones the layer is still using.
+gamescope's own Vulkan layer comes from the workflow `build-q3s-gamescope-layer.yml` (release 3.17.4, only the layer; SteamOS's gamescope 3.16.30 stays). Put its file, `libVkLayer_FROG_gamescope_wsi_aarch64-Quest3S.so`, into an archive as `lib/libVkLayer_FROG_gamescope_wsi_aarch64.so` and give that to `pack_ramtest.py` with `--add` too. `quest3s/steamos-root.sh` puts it into `/opt/q3s/vulkan/wayland`, only for Wayland programs, which crash with SteamOS's: `VK_IMPLICIT_LAYER_PATH=/opt/q3s/vulkan/wayland <program>`. SteamOS's stays the normal one, because Steam's desktop screen is black with the newer one. Why: the old layer handles the program's window events in the middle of `vkQueuePresentKHR`, so a program that then makes new pictures loses the ones the layer is still using.
 
 `build-q3s-xrtest.yml` builds `hello_xr`, Khronos' OpenXR sample, to test SteamVR without a Steam account. It is in no image.

@@ -5,6 +5,7 @@ pub mod gui;
 pub mod install;
 pub mod lang;
 pub mod launch;
+pub mod parts;
 pub mod ui {
     slint::include_modules!();
 }

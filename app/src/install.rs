@@ -31,7 +31,7 @@ const QUEST3_STAGES: &[Stage] = &[Stage {
 
 const QUEST3S_STAGES: &[Stage] = &[Stage {
     title: "Quest 3S pipeline",
-    detail: "Not defined in this app. This repository targets the Quest 3 only.",
+    detail: "Not defined in this app. For developers: see docs/Quest3S-Build.md.",
 }];
 
 /// Every stage starts "Not started": this only plans the pipeline; no stage

@@ -13,7 +13,7 @@ const SETTLE: Duration = Duration::from_secs(4);
 const PYTHON_WINDOWS: &[&str] = &["python", "py", "python3"];
 const PYTHON_OTHER: &[&str] = &["python3", "python"];
 
-fn python_candidates() -> &'static [&'static str] {
+pub(crate) fn python_candidates() -> &'static [&'static str] {
     if cfg!(windows) {
         PYTHON_WINDOWS
     } else {
@@ -43,20 +43,21 @@ fn search_dirs() -> Vec<PathBuf> {
 }
 
 /// Pure for testing: the first `quest3/installer.py` found under `dirs`.
-fn find_installer_in(dirs: &[PathBuf]) -> Option<PathBuf> {
+fn find_in(dirs: &[PathBuf], name: &str) -> Option<PathBuf> {
     dirs.iter()
-        .map(|dir| dir.join("quest3").join("installer.py"))
+        .map(|dir| dir.join("quest3").join(name))
         .find(|candidate| candidate.is_file())
 }
 
-fn find_installer() -> Option<PathBuf> {
-    find_installer_in(&search_dirs())
+/// A script in this repository's quest3/ folder.
+pub(crate) fn find_script(name: &str) -> Option<PathBuf> {
+    find_in(&search_dirs(), name)
 }
 
 /// Starts `quest3/installer.py` as its own window. Returns an error message
 /// to show the user; never silently does nothing.
 pub fn open_quest3_installer() -> Result<(), String> {
-    let script = find_installer().ok_or_else(|| {
+    let script = find_script("installer.py").ok_or_else(|| {
         "Could not find quest3/installer.py next to this app. Run it directly: python3 quest3/installer.py".to_string()
     })?;
     start(python_candidates(), &script)
@@ -119,9 +120,9 @@ mod tests {
         std::fs::write(&script, "# stub").unwrap();
 
         let missing = temp.join("does-not-exist");
-        let found = find_installer_in(&[missing.clone(), temp.clone()]);
+        let found = find_in(&[missing.clone(), temp.clone()], "installer.py");
         assert_eq!(found, Some(script));
-        assert_eq!(find_installer_in(&[missing]), None);
+        assert_eq!(find_in(&[missing], "installer.py"), None);
 
         std::fs::remove_dir_all(&temp).ok();
     }

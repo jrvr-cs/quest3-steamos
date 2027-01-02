@@ -22,9 +22,9 @@ def kernel_parts(folder, extra=(), guard=image.GUARD):
     kernel[56:60] = b"ARMd"
     title = b"Linux version " + version.encode() + b" test"
     kernel[100:100 + len(title)] = title
-    (folder / "Image").write_bytes(kernel)
+    (folder / "Image-Quest3").write_bytes(kernel)
     names = sorted((image.words("quest3-modules.txt") - image.words("quest3-left-out.txt")) | set(extra))
-    with tarfile.open(folder / "modules.tar.gz", "w:gz") as archive:
+    with tarfile.open(folder / "modules-Quest3.tar.gz", "w:gz") as archive:
         def add(name, data):
             item = tarfile.TarInfo(f"lib/modules/{version}/{name}")
             item.size = len(data)
@@ -33,7 +33,7 @@ def kernel_parts(folder, extra=(), guard=image.GUARD):
             add(f"kernel/{name}.ko", b"vermagic=" + version.encode() + b" SMP\0" + (guard if image.plain(name) in image.GUARDED else b""))
         lines = [f"kernel/{name}.ko:" + (" kernel/mem_buf.ko kernel/gh_msgq.ko" if name == "msm_drm" else "") for name in names]
         add("modules.dep", "\n".join(lines).encode())
-    return folder / "Image", folder / "modules.tar.gz"
+    return folder / "Image-Quest3", folder / "modules-Quest3.tar.gz"
 
 
 class ImageTest(unittest.TestCase):
@@ -96,7 +96,7 @@ class ImageTest(unittest.TestCase):
         (firmware / "a740v3_sqe.fw").write_bytes(b"fw")
         (firmware / "qca6490").mkdir()
         (firmware / "qca6490" / "m3.bin").write_bytes(b"m3")
-        mesa = self.folder / "q2gl.tar.gz"
+        mesa = self.folder / "q2gl-Quest3.tar.gz"
         with tarfile.open(mesa, "w:gz") as archive:
             for name in ("./lib/libGLX_mesa.so.0.0.0", "./lib/libvulkan_lvp.so", "./share/vulkan/icd.d/lvp_icd.aarch64.json", "./include/gbm.h"):
                 item = tarfile.TarInfo(name)

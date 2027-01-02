@@ -105,7 +105,7 @@ pub fn create(initial: Page) -> Result<Main, slint::PlatformError> {
     ui.set_preview_pages(model(PAGES.iter().map(|(s, _)| (*s).into()).collect()));
     ui.set_licence_text(include_str!("../THIRD_PARTY_NOTICES.txt").into());
     let app = ui.global::<App>();
-    app.set_version("0.1.0 · preview".into());
+    app.set_version(concat!(env!("APP_VERSION"), " · preview").into());
     app.set_app_current(false);
     app.set_model("3S".into());
     app.set_headset(Headset::Usb);

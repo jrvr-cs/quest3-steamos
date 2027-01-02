@@ -2,7 +2,7 @@
 """Make the Quest 3S RAM test image: 3S kernel + this port's Alpine ramdisk + quest3s/init-ramtest.
 
 usage: pack_ramtest.py --stock boot.img --base boot_steamos_desk204_phaseb4_caps_mmu.img --out boot_q3s_ramtest.img
-                       [--kernel Image --modules q3smodules.tar.gz] [--firmware <vendor/firmware>] [--add files.tar.gz]...
+                       [--kernel Image-Quest3S --modules q3smodules-Quest3S.tar.gz] [--firmware <vendor/firmware>] [--add files.tar.gz]...
                        [--steamos q3nbd --base boot_steamos_usb.img [--storage look|copy|run]]
 
 quest3/image.py makes the Quest 3's image and uses the same parts from here.

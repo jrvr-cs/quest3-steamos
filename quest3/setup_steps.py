@@ -111,7 +111,7 @@ def pins():
 
 
 def have_parts():
-    wanted = pins()["files"] or dict.fromkeys(("Image", "modules.tar.gz", "q2gl.tar.gz"))
+    wanted = pins()["files"] or dict.fromkeys(("Image-Quest3", "modules-Quest3.tar.gz", "q2gl-Quest3.tar.gz"))
     known = PARTS / "checked.json"
     before = json.loads(known.read_text()) if known.is_file() else {}
     state = {}
@@ -146,7 +146,7 @@ def image_is_fresh(made=steamos.IMAGE):
 
 
 def small_image_is_fresh(made=backup.IMAGE):
-    sources = [HERE / "init", HERE / "image.py", HERE / "prebuilt" / "q3keep", HERE / "prebuilt" / "q3put", HERE / "prebuilt" / "picture", *(HERE / "prebuilt" / "kernel" / "storage").glob("*.ko"), PARTS / "Image", PARTS / "modules.tar.gz"]
+    sources = [HERE / "init", HERE / "image.py", HERE / "prebuilt" / "q3keep", HERE / "prebuilt" / "q3put", HERE / "prebuilt" / "picture", *(HERE / "prebuilt" / "kernel" / "storage").glob("*.ko"), PARTS / "Image-Quest3", PARTS / "modules-Quest3.tar.gz"]
     return made.is_file() and made.stat().st_mtime > newest(sources)
 
 

@@ -1,7 +1,8 @@
 //! Finds the languages (lang/*.json: drop a file in, it is in the app), gives their strings to the pages, compiles the pages.
-use std::{collections::BTreeMap, env, fs, path::PathBuf};
+use std::{collections::BTreeMap, env, fs, path::PathBuf, process::Command};
 
 fn main() {
+    version();
     println!("cargo:rerun-if-changed=lang");
     println!("cargo:rerun-if-changed=ui");
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
@@ -74,6 +75,47 @@ fn main() {
         .with_library_paths([("strings".to_string(), strings)].into())
         .with_style("fluent".into());
     slint_build::compile_with_config("ui/main.slint", config).unwrap();
+}
+
+/// APP_VERSION: the `v*` tag and commit this is built from, Cargo.toml's version without them.
+fn version() {
+    let package = env::var("CARGO_PKG_VERSION").unwrap();
+    // a source archive unpacked inside some other repository must not take that one's commit
+    let ours = git(&["ls-files", "--error-unmatch", "Cargo.toml"]).is_some();
+    let version = match ours {
+        true => git(&["describe", "--tags", "--match", "v[0-9]*", "--dirty"]).or_else(|| {
+            git(&["describe", "--always", "--dirty", "--exclude", "*"])
+                .map(|commit| format!("{package} ({commit})"))
+        }),
+        false => None,
+    };
+    println!("cargo:rustc-env=APP_VERSION={}", version.unwrap_or(package));
+    // only a release build of a clean, tagged commit downloads that release's files
+    let exact = ["describe", "--tags", "--exact-match", "--match", "v[0-9]*", "--dirty"];
+    if ours && env::var("PROFILE").as_deref() == Ok("release") {
+        if let Some(tag) = git(&exact).filter(|tag| !tag.ends_with("-dirty")) {
+            println!("cargo:rustc-env=APP_RELEASE={tag}");
+        }
+    }
+
+    println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=Cargo.toml");
+    // the app's own files, for -dirty
+    println!("cargo:rerun-if-changed=src");
+    for name in ["HEAD", "index", "refs", "packed-refs"] {
+        // a path that is not there would make Cargo run this every time
+        if let Some(path) = git(&["rev-parse", "--git-path", name]) {
+            if fs::metadata(&path).is_ok() {
+                println!("cargo:rerun-if-changed={path}");
+            }
+        }
+    }
+}
+
+fn git(args: &[&str]) -> Option<String> {
+    let output = Command::new("git").args(args).output().ok()?;
+    let text = String::from_utf8(output.stdout).ok()?.trim().to_string();
+    (output.status.success() && !text.is_empty()).then_some(text)
 }
 
 fn write_if_new(p: &std::path::Path, s: &str) {

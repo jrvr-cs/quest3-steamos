@@ -89,6 +89,7 @@ export component Welcome-page inherits Rectangle {
             HorizontalLayout {
                 spacing: 16px;
                 Label { text: T.unofficial; font-size: 14px; color: Theme.dim; vertical-alignment: center; horizontal-stretch: 1; }
+                Label { text: App.version; font-size: 14px; color: Theme.dim; vertical-alignment: center; wrap: no-wrap; }
                 Select { label: T.language; options: App.languages; index <=> App.language; chosen(i) => { App.set-language(i); } }
             }
         }
@@ -642,7 +643,7 @@ export component Installing-page inherits Body {
     cable := Cable { }
     if App.install-stages.length > 0 : VerticalLayout {
         spacing: 8px;
-        Label { text: "Planned pipeline — nothing downloaded or written yet"; font-weight: 600; color: Theme.dim; }
+        Label { text: "Planned pipeline — nothing is written to the headset"; font-weight: 600; color: Theme.dim; }
         Stage-rows { items: App.install-stages; }
     }
     if App.live && App.model == "3" : VerticalLayout {

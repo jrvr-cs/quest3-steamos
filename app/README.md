@@ -17,8 +17,8 @@ debugging permission. It recognizes both headsets by their upstream device
 codes, `eureka` for Quest 3 and `panther` for Quest 3S, plus a Quest model
 name (`panther` is also used by a phone), and keeps selection attached to
 device identity when rows move. Detection only; this repository targets the
-Quest 3 only (the only headset it can be tested on), so Quest 3S recognition
-is for reference, not support — there is no Quest 3S install pipeline here.
+Quest 3S is for developers only (see the repository README): the app can fetch
+its files, but installs nothing on it.
 
 After device selection, Continue opens Connection details and runs two
 read-only ADB checks against that selected headset:
@@ -38,13 +38,21 @@ pipeline on the Installing page (below), and does not unblock the installer
 backend check above, which stays "Not connected." Use `--preview` for the
 separate sample-data page gallery; that mode never starts the ADB monitor.
 
-### Planned pipeline (not yet downloading or writing anything)
+### Release files
+
+A release build of a clean `v*` tag downloads that tag's files from the
+published release of the same name on `jrvr-cs/quest3-steamos` when you reach
+the Installing page, and checks them (`quest3/download_parts.py`). Quest 3 files
+go to `quest3/parts/`, Quest 3S files to `quest3s/parts/`. Other builds download
+nothing.
+
+### Planned pipeline (nothing is written to the headset)
 
 A rooted, bootloader-unlocked headset's Installing page lists what `src/install.rs`
 currently has to say about an install pipeline: nothing yet, for either
 headset. Each shows a single placeholder line pointing to `quest3/` as this
-project's real, working installer instead. Nothing here downloads, assembles,
-or writes anything.
+project's real, working installer instead. The pipeline itself assembles and
+writes nothing.
 
 For a Quest 3 specifically, the Installing page also has an "Open the Quest 3
 installer" button (`src/launch.rs`). It hands off to the existing,

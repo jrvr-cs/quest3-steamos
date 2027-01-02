@@ -56,7 +56,7 @@ What the backup can bring back, once the installer can write it: Quest OS always
 | Step | Command |
 | --- | --- |
 | Kernel | GitHub workflow `build-quest3-kernel`, unpack its artifact into `quest3/parts` |
-| Mesa | GitHub workflow `build-mesa-gl` with `4e1e46921e19f071437d67caaeaa0aa91da8a536`, put `q2gl.tar.gz` into `quest3/parts` |
+| Mesa | GitHub workflow `build-mesa-gl` with `4e1e46921e19f071437d67caaeaa0aa91da8a536`, put `q2gl-Quest3.tar.gz` into `quest3/parts` |
 | Graphics and Wi-Fi firmware, from the headset in Quest OS | `python quest3\firmware.py` |
 | Meta's tracking files, from the headset in Quest OS | `python quest3\tracking.py` |
 | Sound files, from the headset in Quest OS | `python quest3\sound.py` |

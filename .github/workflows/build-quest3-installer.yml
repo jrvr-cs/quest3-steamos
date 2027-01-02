@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       release:
-        description: "Name of a release to prepare as a draft, for example quest3-0.1 (empty: only build and test)"
+        description: "Name of a release to prepare as a draft, the tag the app is built from, for example v0.2.0 (empty: only build and test)"
         default: ""
 
 permissions:
@@ -18,23 +18,29 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
-      - name: The newest kernel and graphics driver
+      - name: The newest kernels, graphics driver and gamescope layer
         shell: bash
         run: |
           mkdir parts
-          for item in build-quest3-kernel:quest3-kernel build-mesa-gl:q2gl-aarch64; do
-            run=$(gh run list -R "$GITHUB_REPOSITORY" --workflow "${item%:*}" --status success -L 1 --json databaseId -q '.[0].databaseId')
+          for item in build-quest3-kernel:quest3-kernel build-quest3s-kernel:quest3s-kernel build-mesa-gl:q2gl-aarch64 build-q3s-gamescope-layer:q3s-gamescope-layer; do
+            run=$(gh run list -R "$GITHUB_REPOSITORY" --workflow "${item%:*}.yml" --status success -L 1 --json databaseId -q '.[0].databaseId')
             gh run download "$run" -R "$GITHUB_REPOSITORY" -n "${item#*:}" -D "got/${item#*:}"
           done
-          cp got/quest3-kernel/{Image,modules.tar.gz,release.txt} parts/
-          cp "$(find got/q2gl-aarch64 -name q2gl.tar.gz)" parts/
-          cd parts
+          cp got/quest3-kernel/{Image-Quest3,modules-Quest3.tar.gz,release-Quest3.txt} parts/
+          cp got/quest3s-kernel/{Image-Quest3S,q3smodules-Quest3S.tar.gz} parts/
+          cp got/q2gl-aarch64/{q2gl-Quest3.tar.gz,q2gl-Quest3S.tar.gz} parts/
+          cp got/q3s-gamescope-layer/libVkLayer_FROG_gamescope_wsi_aarch64-Quest3S.so parts/
           python3 - <<'PY'
           import hashlib, json, os, pathlib
-          files = {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in sorted(pathlib.Path(".").iterdir())}
           address = f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/${{ inputs.release }}"
-          pathlib.Path("parts.json").write_text(json.dumps({"address": address, "files": files}, indent=1))
-          print(pathlib.Path("parts.json").read_text())
+          parts = pathlib.Path("parts")
+          names = sorted(path.name for path in parts.iterdir())
+          for headset in ("Quest3", "Quest3S"):
+              ours = [name for name in names if name.split(".")[0].endswith("-" + headset)]
+              files = {name: hashlib.sha256((parts / name).read_bytes()).hexdigest() for name in ours}
+              text = json.dumps({"address": address, "files": files}, indent=1)
+              (parts / f"parts-{headset}.json").write_text(text)
+              print(text)
           PY
       - uses: actions/upload-artifact@v4
         with:
@@ -60,7 +66,7 @@ jobs:
       - name: Which kernel and driver this version downloads
         if: inputs.release != ''
         shell: bash
-        run: cp parts/parts.json quest3/
+        run: cp parts/parts-Quest3.json quest3/parts.json
       - name: Tests
         shell: bash
         run: for name in installer probe image; do python -B quest3/test_$name.py || exit 1; done
@@ -90,7 +96,6 @@ jobs:
       - name: A draft that only the repository's owner sees
         shell: bash
         run: |
-          rm -f parts/parts.json
           gh release create "${{ inputs.release }}" -R "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" --title "SteamOS for Quest 3, ${{ inputs.release }}" \
             --notes "Quest3-SteamOS.exe starts SteamOS from the headset's memory. It writes nothing to the headset. Needs an unlocked bootloader. The other files are downloaded by the program." \
             Quest3-SteamOS/Quest3-SteamOS.exe parts/*

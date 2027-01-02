@@ -8,6 +8,7 @@ __pycache__/
 *.img
 quest3/logs/
 quest3/parts/
+quest3s/parts/
 quest3/firmware/
 quest3/steamos/
 quest3/tracking/

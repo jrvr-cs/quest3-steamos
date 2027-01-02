@@ -16,7 +16,7 @@ Imported material:
 
 Local changes:
 - Quest3-SteamOS branding and explicit preview copy, detecting both Quest 3 and Quest 3S
-  (this repository targets the Quest 3 only; Quest 3S detection is for reference).
+  (the Quest 3S is for developers only).
 - Page picker and license dialog with Slint's AboutSlint attribution widget.
 - All shared animation durations honor the reduced-motion preference.
 - English is the initial catalogue; build-time discovery and English fallback are retained.
