@@ -30,24 +30,32 @@ for ((second = 0; second < 45; second++)); do
   [ -e /sys/class/net/wlan0 ] && break
   sleep 1
 done
-if [ ! -e /sys/class/net/wlan0 ]; then
+if [ -e /sys/class/net/wlan0 ]; then
+  say "wlan0 is there after $second s"
+  rfkill unblock wifi 2>/dev/null
+  nmcli radio wifi on 2>/dev/null
+  nmcli device set wlan0 managed yes 2>/dev/null
+  sleep 6
+  say "$(nmcli -t -f SSID device wifi list 2>/dev/null | grep -c .) networks in reach"
+  if nmcli -t -f TYPE connection show 2>/dev/null | grep -qx 802-11-wireless; then
+    for ((second = 0; second < 25; second++)); do
+      nmcli -t -f DEVICE,STATE device 2>/dev/null | grep -q '^wlan0:connected' && break
+      sleep 1
+    done
+  fi
+  if nmcli -t -f DEVICE,STATE device 2>/dev/null | grep -q '^wlan0:connected'; then
+    say "connected, signal $(nmcli -t -f IN-USE,SIGNAL device wifi list 2>/dev/null | sed -n 's/^\*://p')"
+    for ((second = 0; second < 40; second++)); do
+      [ "$(timedatectl show -p NTPSynchronized --value 2>/dev/null)" = yes ] && break
+      sleep 1
+    done
+    say "the clock says $(date '+%F %T %Z') after $second s, internet: $(nmcli networking connectivity check 2>/dev/null)"
+  else
+    say "not connected to Wi-Fi, starting Steam offline"
+  fi
+else
   say "no wlan0 after 45 s"
-  exit 0
 fi
-say "wlan0 is there after $second s"
-rfkill unblock wifi 2>/dev/null
-nmcli radio wifi on 2>/dev/null
-nmcli device set wlan0 managed yes 2>/dev/null
-sleep 6
-say "$(nmcli -t -f SSID device wifi list 2>/dev/null | grep -c .) networks in reach"
-
-until nmcli -t -f DEVICE,STATE device 2>/dev/null | grep -q '^wlan0:connected'; do sleep 2; done
-say "connected, signal $(nmcli -t -f IN-USE,SIGNAL device wifi list 2>/dev/null | sed -n 's/^\*://p')"
-for ((second = 0; second < 40; second++)); do
-  [ "$(timedatectl show -p NTPSynchronized --value 2>/dev/null)" = yes ] && break
-  sleep 1
-done
-say "the clock says $(date '+%F %T %Z') after $second s, internet: $(nmcli networking connectivity check 2>/dev/null)"
 [ -e $own/nosteam ] && exit 0
 until [ -e /tmp/q3sglenv.done ]; do sleep 1; done
 if [ ! -e $own/caches.1 ]; then

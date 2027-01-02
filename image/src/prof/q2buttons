@@ -177,6 +177,12 @@ def vr_up():   # q2vrdash is running
     try: return time.time() - os.stat(REQ + '/ui').st_mtime < 3
     except OSError: return False
 def ui(): return rd(REQ + '/ui').split() if vr_up() else []
+def power_action(want):
+    r = subprocess.run(['systemctl', want], capture_output=True, text=True)
+    if r.returncode != 0:
+        log('power menu: systemctl %s rc %d %s' % (want, r.returncode, r.stderr.strip()[:120]))
+        subprocess.run(['systemctl', '--no-block', '--job-mode=replace-irreversibly', 'start', want + '.target'])
+
 def power_menu():
     menu('open'); time.sleep(1.0)
     if 'menu' not in ui(): log('no power menu from q2vrdash (VR not running?) - Steam\'s'); steam_url('steam://longpowerpress')
@@ -292,7 +298,7 @@ def main():
         if want:
             try: os.unlink(REQ + '/power')
             except OSError: pass
-            if want in ('poweroff', 'reboot'): log('power menu: %s' % want); bg(subprocess.run, ['systemctl', want])
+            if want in ('poweroff', 'reboot'): log('power menu: %s' % want); bg(power_action, want)
         r, _, _ = select.select(list(fds), [], [], 0.05 if KEYS.busy() else 0.25)
         now = time.monotonic(); acts = []
         z = time.clock_gettime(time.CLOCK_BOOTTIME) - now      # grows only while suspended

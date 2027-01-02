@@ -31,11 +31,19 @@ if [ -e $own/bluetooth.try ]; then
   exit 0
 fi
 
-for ((second = 0; second < 90; second++)); do
-  nmcli -t -f DEVICE,STATE device 2>/dev/null | grep -q '^wlan0:connected' && break
+for ((second = 0; second < 45; second++)); do
+  [ -e /sys/class/net/wlan0 ] && break
   sleep 1
 done
-[ $second -lt 90 ] && say "Wi-Fi is connected, Bluetooth is next" || say "Wi-Fi is not connected, Bluetooth starts without it"
+if [ -e /sys/class/net/wlan0 ] && nmcli -t -f TYPE connection show 2>/dev/null | grep -qx 802-11-wireless; then
+  for ((second = 0; second < 35; second++)); do
+    nmcli -t -f DEVICE,STATE device 2>/dev/null | grep -q '^wlan0:connected' && break
+    sleep 1
+  done
+elif [ -e /sys/class/net/wlan0 ]; then
+  sleep 8
+fi
+nmcli -t -f DEVICE,STATE device 2>/dev/null | grep -q '^wlan0:connected' && say "Wi-Fi is connected, Bluetooth is next" || say "Wi-Fi is not connected, Bluetooth starts without it"
 systemctl start --no-block bluetooth 2>/dev/null
 
 kept

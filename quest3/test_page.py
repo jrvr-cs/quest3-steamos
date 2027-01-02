@@ -197,12 +197,12 @@ class Menu(unittest.TestCase):
 
     def test_it_is_installed(self):
         root = (HERE / "steamos-root").read_text(encoding="utf-8")
-        for part in ("cp /etc/quest3-page $NR/opt/quest3/page", "After=user-runtime-dir@1000.service\\nWants=user-runtime-dir@1000.service\\n\\n[Path]\\nPathExists=/run/user/1000/quest3-page\\n", "ExecStart=/usr/bin/apk ask", "for name in quest3-page.service quest3-page-ask.path;"):
+        for part in ("cp /etc/quest3-page $NR/opt/quest3/page", "DefaultDependencies=no\\nAfter=user-runtime-dir@1000.service\\nWants=user-runtime-dir@1000.service\\nConflicts=shutdown.target\\nBefore=shutdown.target\\n\\n[Path]\\nPathExists=/run/user/1000/quest3-page\\n", "ExecStart=/usr/bin/apk ask", "for name in quest3-page.service quest3-page-ask.path;"):
             self.assertIn(part, root)
         self.assertIn('"etc/quest3-page": (text("steamos-page"), 0o100755)', (HERE / "image.py").read_text(encoding="utf-8"))
         line = next(x for x in root.splitlines() if "/quest3-page.service" in x and x.startswith("printf"))
         unit = subprocess.run([BASH, "-c", line.replace("> $W/quest3-page.service", "")], capture_output=True, text=True, timeout=60).stdout
-        self.assertIn('\nExecStartPre=/bin/sh -c "until pgrep -x vrcompositor > /dev/null && test -e /tmp/q3svr/pid; do sleep 3; done"\n', unit)
+        self.assertIn('\nExecStart=/bin/sh -c "until pgrep -x vrcompositor > /dev/null && test -e /tmp/q3svr/pid; do sleep 3; done; exec /usr/bin/python3 -B -u /opt/quest3/page"\n', unit)
         self.assertIn("\nUser=steamos\n", unit)
 
 

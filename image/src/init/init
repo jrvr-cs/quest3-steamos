@@ -1592,7 +1592,7 @@ L "groups of $U: $(id "$U" | cut -c1-300)"
 SD="$HOMED/.local/share/Steam"
 L "user=$U uid=$UIDN home=$HOMED ; disk: $(df -h / | tail -n 1 | tr -s ' ') ; mem: $(grep MemAvailable /proc/meminfo | tr -s ' ')"
 
-if [ ! -x "$SD/steamrtarm64/steam" ] && [ ! -f "$SD/steam.sh" ]; then
+if [ ! -x "$SD/steamrtarm64/steam" ]; then
   L "tarball top-level entries:"
   zstd -dc /usr/lib/steam/steam.tar.zst 2>/dev/null | tar -tf - 2>/dev/null | head -n 25 | P
   FIRST=$(zstd -dc /usr/lib/steam/steam.tar.zst 2>/dev/null | tar -tf - 2>/dev/null | head -n 1)
@@ -1600,13 +1600,13 @@ if [ ! -x "$SD/steamrtarm64/steam" ] && [ ! -f "$SD/steam.sh" ]; then
   case "$FIRST" in
     ./) STRIP=0 ;;
     ./*/*) STRIP=0 ;;
-    */) STRIP=1 ;;      # single top-level directory such as steam/ -> strip it
+    */) STRIP=1 ;;
   esac
   L "first entry '$FIRST' -> strip-components=$STRIP"
   runuser -u "$U" -- mkdir -p "$SD"
   ( while true; do sleep 20; L "extracting... $(du -sm "$SD" 2>/dev/null | cut -f1) MiB so far"; done ) &
   WATCH=$!
-  runuser -u "$U" -- sh -c "zstd -dc /usr/lib/steam/steam.tar.zst | tar -xf - -C '$SD' --strip-components=$STRIP" 2>&1 | head -n 20 | P
+  runuser -u "$U" -- sh -c "zstd -dc /usr/lib/steam/steam.tar.zst | tar --warning=no-timestamp -xf - -C '$SD' --strip-components=$STRIP" 2>&1 | awk 'NR <= 20' | P
   kill $WATCH 2>/dev/null
   L "extract done: $(du -sm "$SD" 2>/dev/null | cut -f1) MiB ; $(ls "$SD" | head -n 20 | tr '\n' ' ')"
 fi
@@ -1853,7 +1853,7 @@ rm -f /tmp/q2steam-stopping
 # desk-267: like the Steam Frame - SteamVR starts first and Steam launches straight into VR mode (before: Steam started
 # flat, SteamVR waited for it, then Steam restarted in VR mode and attached ~40 s later).  With autostart on, the first
 # launch waits up to 60 s for SteamVR to be running (90 s with /var/lib/q2/posewait, which holds SteamVR back for up to 80 s).
-if [ ! -e /var/lib/q2/noautostart ] && ! grep -q q2_vrauto=0 /proc/cmdline; then
+if { [ ! -e /var/lib/q2/noautostart ] && ! grep -q q2_vrauto=0 /proc/cmdline; } || { [ -e /etc/quest3 ] && grep -q q2_storage=run /proc/cmdline && [ ! -e /var/lib/quest3/noauto ]; }; then
   # desk-438: longer (4 min) while SteamVR is starting: a Steam launched flat then quits as soon as SteamVR is there
   W=60; [ ! -e /var/lib/q2/posewait ] || W=90
   w=0; while S="\$(cat /tmp/q2vr/state 2>/dev/null)"; [ "\$S" != running ] && { [ \$w -lt \$W ] || { [ "\$S" = starting ] && [ \$w -lt 240 ]; }; }; do sleep 1; w=\$((w+1)); done
@@ -1966,7 +1966,7 @@ while [ \$k -lt 30 ]; do
     PA=poweroff; [ -e /tmp/q2-steam-reboot ] && PA=reboot
     rm -f /tmp/q2-steam-shutdown /tmp/q2-steam-reboot
     echo "[\$(date '+%F %T')] q2: Steam asked for \$PA (sentinel) - systemctl \$PA" | tee -a /tmp/q2steam-exits.log
-    systemctl \$PA >> /tmp/q2steam-exits.log 2>&1 && break
+    { systemctl \$PA || systemctl --no-block --job-mode=replace-irreversibly start \${PA}.target; } >> /tmp/q2steam-exits.log 2>&1 && break
     echo "[\$(date '+%F %T')] q2: systemctl \$PA failed - relaunching Steam" | tee -a /tmp/q2steam-exits.log
   fi
   # Steam ended with SteamVR: it may only be restarting.  A Steam started flat in between quits at once and ended this loop.
@@ -10699,6 +10699,12 @@ def vr_up():   # q2vrdash is running
     try: return time.time() - os.stat(REQ + '/ui').st_mtime < 3
     except OSError: return False
 def ui(): return rd(REQ + '/ui').split() if vr_up() else []
+def power_action(want):
+    r = subprocess.run(['systemctl', want], capture_output=True, text=True)
+    if r.returncode != 0:
+        log('power menu: systemctl %s rc %d %s' % (want, r.returncode, r.stderr.strip()[:120]))
+        subprocess.run(['systemctl', '--no-block', '--job-mode=replace-irreversibly', 'start', want + '.target'])
+
 def power_menu():
     menu('open'); time.sleep(1.0)
     if 'menu' not in ui(): log('no power menu from q2vrdash (VR not running?) - Steam\'s'); steam_url('steam://longpowerpress')
@@ -10814,7 +10820,7 @@ def main():
         if want:
             try: os.unlink(REQ + '/power')
             except OSError: pass
-            if want in ('poweroff', 'reboot'): log('power menu: %s' % want); bg(subprocess.run, ['systemctl', want])
+            if want in ('poweroff', 'reboot'): log('power menu: %s' % want); bg(power_action, want)
         r, _, _ = select.select(list(fds), [], [], 0.05 if KEYS.busy() else 0.25)
         now = time.monotonic(); acts = []
         z = time.clock_gettime(time.CLOCK_BOOTTIME) - now      # grows only while suspended

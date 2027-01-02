@@ -21,6 +21,8 @@ sync
 say "drivers: the graphics chip had $(dmesg | grep -c 'GPU PAGE FAULT') memory errors before them"
 missing=
 cd /opt/quest3/modules || exit 1
+exec 9>/run/quest3-modules.lock
+flock 9
 for name in $(cat quest3.sound); do
   loaded=${name%.ko}
   grep -q "^${loaded//-/_} " /proc/modules && continue
@@ -33,6 +35,8 @@ for name in $(cat quest3.sound); do
   done
   missing="$missing $name"
 done
+flock -u 9
+exec 9>&-
 say "drivers loaded, missing:${missing:- none}"
 
 in_android() { LD_LIBRARY_PATH=/vendor/lib64:/apex/com.android.vndk.v34/lib64:/apex/com.android.runtime/lib64/bionic:/system/lib64 exec chroot $root "$@"; }
