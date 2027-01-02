@@ -25,6 +25,7 @@ import calendar
 import errno
 import fcntl
 import json
+import math
 import os
 import pwd
 import re
@@ -1045,18 +1046,18 @@ class SleepSession:
 
     def head_turns(self):
         if not os.path.exists(self.p('/dev/shm/quest3-stream.on')):
-            return False
+            return None
         try:
             with open(self.p('/dev/shm/q3heads'), 'rb') as f:
                 raw = f.read(64 + 24 * 1024)
         except OSError:
-            return False
+            return None
         now, seen = self.mono(), []
         for at in range(64, len(raw) - 23, 24):
             t, w, x, y, z = struct.unpack_from('<d4f', raw, at)
             if 0 <= now - t < 20:
                 seen.append((w, x, y, z))
-        return any(abs(sum(a * b for a, b in zip(q, seen[0]))) < 0.9994 for q in seen)
+        return max([math.degrees(2 * math.acos(min(1.0, abs(sum(a * b for a, b in zip(q, seen[0])))))) for q in seen] or [0.0])
 
     def run_watch(self):
         """q2-autosleep.service: sleep /var/lib/q2/autosleep seconds after the headset was taken off."""
@@ -1098,7 +1099,10 @@ class SleepSession:
                     self.log('headset %s' % ('put on' if v else 'taken off'), to_kmsg=True)
             # Not before it was seen on a head once: a sensor that never reports that must not put the headset to sleep.
             if seen and worn is False and self.mono() - since >= max(5, after):
-                if self.head_turns():
+                turned = self.head_turns()
+                if turned is not None:
+                    self.log('during a stream, the head turned by %.1f degrees in 20 s' % turned, to_kmsg=True)
+                if turned and turned > 4:
                     self.log('the wear sensor says taken off, but the head moves during a stream - staying awake', to_kmsg=True)
                     since = self.mono() - max(5, after) + 15
                     continue
