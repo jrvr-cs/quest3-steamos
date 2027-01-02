@@ -1927,6 +1927,24 @@ static void share_check(const VkMemoryAllocateInfo *ai)
 		return;
 	}
 }
+#ifndef ANDROID_APP
+#define ANDROID_APP "/run/android-app"
+#endif
+static int android_pair(const VkImageCreateInfo *ci, VkFormat two[2])
+{
+	static const VkFormat pairs[][2] = { { VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_SRGB }, { VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_B8G8R8A8_SRGB } };
+	if (is_game() || !(ci->flags & VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT) || ci->tiling != VK_IMAGE_TILING_OPTIMAL || ci->samples != VK_SAMPLE_COUNT_1_BIT || ci->extent.width < 256 || !envi("Q2VR_QUEST3", 0)) return 0;
+	int fd = 0, k = -1;
+	for (const VkBaseInStructure *p = ci->pNext; p; p = p->pNext) {
+		if (p->sType == VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO) fd = ((const VkExternalMemoryImageCreateInfo *)p)->handleTypes == VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
+		if (p->sType == VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO) return 0;
+	}
+	for (int i = 0; i < 2; i++) if (ci->format == pairs[i][0] || ci->format == pairs[i][1]) k = i;
+	if (!fd || k < 0) return 0;
+	int f = open(ANDROID_APP, 0); if (f < 0) return 0;
+	close(f); two[0] = pairs[k][0]; two[1] = pairs[k][1];
+	return 1;
+}
 static int g_xt_n;
 static struct { VkImage im; uint32_t w, h, fmt; uint64_t need; } g_xt[64]; static unsigned g_xt_i;
 static int g_xt_all;   // Q2VR_EXTTRACE=2: every image of 8 MB or more too, not only the shared ones
@@ -1960,8 +1978,14 @@ static VKAPI_ATTR VkResult VKAPI_CALL q_CreateImage(VkDevice dv, const VkImageCr
 			norm = plain; if (is_game() && (ht & VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT)) game_tu_vr();
 		}
 	}
-	VkResult r;
-	if (norm) {
+	VkResult r; VkFormat two[2];
+	if (!norm && android_pair(ci, two)) {
+		VkImageFormatListCreateInfo list = { VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO, ci->pNext, 2, two };
+		c.pNext = &list; r = d->CreateImage(dv, &c, a, im);
+		static int told; VkMemoryRequirements mr = { 0, 0, 0 };
+		if (r == VK_SUCCESS && told < 24) { told++; d->GetImageMemoryRequirements(dv, *im, &mr); }
+		if (mr.size || r) qlog("shared images: of an Android app, %ux%u format %d usage 0x%x flags 0x%x layers %u, now with a list of formats: %llu bytes -> %d", ci->extent.width, ci->extent.height, (int)ci->format, ci->usage, ci->flags, ci->arrayLayers, (unsigned long long)mr.size, (int)r);
+	} else if (norm) {
 		// rebuild the chain: duplicate each struct we keep (all are small, fixed-size Vulkan structs we know)
 		uint64_t store[8][8]; const VkBaseInStructure *p = ci->pNext; VkBaseOutStructure *last = 0; void *first = 0; int k = 0, ok = 1;
 		for (; p && ok; p = p->pNext) {

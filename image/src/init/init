@@ -9966,6 +9966,7 @@ while :; do
   # cheap check (no podman call): each running container has a conmon process with "-n <name>"
   COPY=; [ $SECONDS -ge ${NEXT:-0} ] && { COPY=1; NEXT=$((SECONDS+30)); }
   RUNNING=$(pgrep -a conmon 2>/dev/null | grep -o -E ' -n lepton-[^ ]+' | cut -c5- | sort -u)
+  if [ -n "$RUNNING" ]; then [ -e /run/android-app ] || : > /run/android-app; elif [ -e /run/android-app ]; then rm -f /run/android-app; fi
   for c in $RUNNING; do
     # desk-411: SteamVR's sockets into the container's own network (q2vrrelay), as soon as its init exists
     if [ -z "${RP[$c]}" ] || ! kill -0 ${RP[$c]} 2>/dev/null; then

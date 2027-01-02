@@ -92,6 +92,18 @@ class Apps(unittest.TestCase):
         self.assertEqual(text.count('[[ -e /dev/dma_heap/system ]] && podman_mount_entry "/dev/dma_heap/system" "/dev/dma_heap/system" rw\n'), 1)
         self.assertEqual(text.count('podman_mount_entry "/dev/ion" "/dev/ion" rw'), 1)
 
+    @unittest.skipUnless(BASH, "needs bash")
+    def test_steamvr_knows_when_an_android_app_runs(self):
+        init = (HERE.parent / "image/src/init/init").read_text(encoding="utf-8")
+        line = re.search(r'  if \[ -n "\$RUNNING" \].*', init)[0]
+        layer = (HERE.parent / "image/src/layer/q2vrdisplay.c").read_text(encoding="utf-8")
+        self.assertIn('#define ANDROID_APP "/run/android-app"', layer)
+        with tempfile.TemporaryDirectory() as folder:
+            mark = pathlib.Path(folder) / "android-app"
+            for running, there in (("", False), ("lepton-a", True), ("lepton-a", True), ("", False)):
+                subprocess.run([BASH, "-c", f"RUNNING={running}\n" + line.replace("/run/android-app", mark.as_posix())], check=True)
+                self.assertEqual(mark.exists(), there)
+
     def test_the_image_has_all_parts(self):
         import pack_ramtest as port
         root = (HERE / "steamos-root").read_text(encoding="utf-8")

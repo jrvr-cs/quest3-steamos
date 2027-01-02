@@ -78,6 +78,8 @@ jobs:
         run: |
           clang -w -g -Iimage/src/layer -I/tmp/vkh/include quest3/src/share_check.c -lpthread -o /tmp/share
           /tmp/share
+          clang -w -g -DANDROID_APP='"/tmp/android-app"' -Iimage/src/layer -I/tmp/vkh/include quest3/src/android_check.c -lpthread -o /tmp/android
+          /tmp/android
       - name: Rebuilding the VR display leaves nothing behind
         run: |
           sed 's/5760 15828480/13056 22769664/; s/1440/3264/g; s/2748/1744/g; s/page\[8192\]/page[300000]/; s/static struct dev d; d.in/static struct dev d; the_device = \&d; d.in/; s/^static int live, calls/static void *the_device; &/' tools/test_layer_leak.c > tools/quest3_leak.c

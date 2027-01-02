@@ -38,7 +38,7 @@ tell() {
   find "$lepton" -maxdepth 3 \( -name '*.sh' -o -name lepton \) -type f -exec grep -n -i 'obb' {} + 2>/dev/null | head -n 25 | note
   tail -n 15 $logs/watch.txt 2>/dev/null | note
   tail -n 15 $logs/*-relay.log 2>/dev/null | note
-  cat $logs/*-logcat.log 2>/dev/null | grep -a -i -E 'FATAL EXCEPTION|AndroidRuntime|openxr|steamvr|vulkan|turnip|gralloc|MESA|Start proc|Fatal signal|>>> ' | grep -a -v ' F DEBUG .* name: .*:[a-z$]*[0-9] ' | tail -n 60 | note
+  cat $logs/*-logcat.log 2>/dev/null | grep -a -i -E 'FATAL EXCEPTION|AndroidRuntime|openxr|steamvr|vulkan|turnip|gralloc|MESA|q2quest|Start proc|Fatal signal|>>> ' | grep -a -v ' F DEBUG .* name: .*:[a-z$]*[0-9] ' | tail -n 60 | note
   python3 /opt/quest3/crash $logs/*-logcat.log 2>&1 | note
   mkdir -p /var/lib/quest3
   cat $logs/*-logcat.log 2>/dev/null | gzip > /var/lib/quest3/apps-logcat.gz
