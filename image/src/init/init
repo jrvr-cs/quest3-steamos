@@ -9571,9 +9571,10 @@ if [ -f "$LL/mounting.sh" ]; then
     if ! grep -q 'q2: ashmem' "$LL/mounting.sh" && grep -q 'podman_mount_entry "/dev/kgsl-3d0" "/dev/kgsl-3d0" rw' "$LL/mounting.sh"; then
       awk '{print} /podman_mount_entry "\/dev\/kgsl-3d0" "\/dev\/kgsl-3d0" rw/ && !d {d=1
         print "        [[ -e /dev/ion ]] && podman_mount_entry \"/dev/ion\" \"/dev/ion\" rw  # q2: ion"
+        print "        [[ -e /dev/dma_heap/system ]] && podman_mount_entry \"/dev/dma_heap/system\" \"/dev/dma_heap/system\" rw"
         print "        podman_cmdline --security-opt unmask=/proc/sys  # q2: Android sets its own network sysctls (desk-277: read-only /proc/sys -> Ethernet setup restarted ~1500x/min, load 19, headset froze)"
         print "        if [[ -e /dev/ashmem ]]; then podman_mount_entry \"/dev/ashmem\" \"/dev/ashmem\" rw; podman_mount_entry \"/dev/ashmem\" \"/dev/ashmem$(cat /proc/sys/kernel/random/boot_id)\" rw; fi  # q2: ashmem"}' \
-        "$LL/mounting.sh" > "$LL/mounting.sh.q2tmp" && mv "$LL/mounting.sh.q2tmp" "$LL/mounting.sh" && chmod 755 "$LL/mounting.sh" && LP="$LP ion+ashmem"
+        "$LL/mounting.sh" > "$LL/mounting.sh.q2tmp" && mv "$LL/mounting.sh.q2tmp" "$LL/mounting.sh" && chmod 755 "$LL/mounting.sh" && LP="$LP ion+ashmem+dma_heap"
     fi
     # the OpenXR layer Quest APKs need (image/src/questapk), only in containers of such a launch
     if ! grep -q 'q2: quest layer' "$LL/mounting.sh" && grep -q 'podman_mount_entry "/dev/kgsl-3d0" "/dev/kgsl-3d0" rw' "$LL/mounting.sh"; then
