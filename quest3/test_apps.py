@@ -37,7 +37,8 @@ class Apps(unittest.TestCase):
 
     def run_it(self, *what, before=""):
         script = self.script.replace("case ${1:-} in", before + "\ncase ${1:-} in", 1)
-        return subprocess.run([BASH, "-c", script, "apk", *what], cwd=self.at, env={**__import__("os").environ, "APPS_HOME": "home"}, capture_output=True, text=True, timeout=30)
+        (self.at / "script").write_text(script, encoding="utf-8", newline="\n")
+        return subprocess.run([BASH, "script", *what], cwd=self.at, env={**__import__("os").environ, "APPS_HOME": "home"}, capture_output=True, text=True, timeout=30)
 
     def test_only_the_users_own_apps_are_listed(self):
         out = self.run_it().stdout
@@ -128,6 +129,7 @@ class Apps(unittest.TestCase):
         self.assertEqual(usual.count("debug.mesa.tu.debug=sysmem\n"), 1)
         self.assertNotIn("vrapi", usual + without + with_it)
         self.assertEqual(old.count("mount /opt/quest3/oldvr.so /data/quest3/libvrapi.so ro\n"), 1)
+        self.assertIn("[[ -e /opt/quest3/systemactivities.apk ]]; then podman_mount_entry /opt/quest3/systemactivities.apk /vendor/app/Q3OldVr/Q3OldVr.apk ro; fi; fi", patch)
         self.assertEqual(old.count("ro.lepton.soreplace.ab12=/data/quest3/libvrapi.so\n"), 1)
         self.assertNotIn("turnip", usual)
 
@@ -154,11 +156,34 @@ class Apps(unittest.TestCase):
                 self.assertIn(said, out)
                 self.assertNotIn(never, out)
 
+    @unittest.skipUnless(BASH, "needs bash")
+    def test_the_report_says_what_the_game_loaded(self):
+        script = (HERE / "steamos-apps").read_text(encoding="utf-8")
+        body = re.search(r"^inside\(\) \{.*?^\}\n", script, re.M | re.S)[0]
+        with tempfile.TemporaryDirectory() as folder:
+            place = pathlib.Path(folder)
+            lines = ["01-01 23:06:45.865   205   232 I ActivityManager: Start proc 942:com.a.b/u0a14 for top-activity", "01-01 23:06:46.100   942   995 W Unity   : Oculus Plugin could not be loaded.", "01-01 23:06:46.200   205   995 I Other   : not from the game at all"]
+            lines += [f"01-01 23:06:47.{n:03}   942   995 I Unity   : line number {n} of the game" for n in range(150)]
+            lines += ["01-01 23:06:48.000   942   995 I q3oldvr : session state 5 of the game"]
+            (place / "c-logcat.log").write_text("\n".join(lines) + "\n", newline="\n")
+            for name, command in (("7", b"com.a.b\0"), ("8", b"other\0")):
+                (place / "proc" / name).mkdir(parents=True)
+                (place / "proc" / name / "cmdline").write_bytes(command)
+                (place / "proc" / name / "maps").write_text(f"7a-7b r-xp 00000000 00:2a 99 /data/quest3/libvrapi{name}.so\n", newline="\n")
+                (place / "proc" / name / "mountinfo").write_text("", newline="\n")
+            tools = (f'logs="{place.as_posix()}"; package=com.a.b; APPS_PROC="{place.as_posix()}/proc"; note() {{ cat; }}; as_user() {{ case "$*" in *"podman ps"*) echo lepton-5;; *"pm path com.oculus.systemactivities"*) echo package:/vendor/app/x.apk;; *getprop*) echo "[ro.lepton.soreplace.ab]: [/data/x]"; echo "[other]: [1]";; esac; }}\n')
+            out = subprocess.run([BASH, "-c", tools + body.replace("/tmp/quest3-apps.game", place.as_posix() + "/game") + "inside"], capture_output=True, text=True, timeout=60).stdout
+        for line in ("number 942", "Oculus Plugin could not be loaded", "session state 5", "r-xp 00000000 /data/quest3/libvrapi7.so", "ro.lepton.soreplace.ab", "stand-in for Meta's system app: package:/vendor/app/x.apk"):
+            self.assertIn(line, out)
+        for line in ("not from the game", "libvrapi8", "line number 140 ", "[other]"):
+            self.assertNotIn(line, out)
+
     def test_the_image_has_all_parts(self):
         import pack_ramtest as port
         root = (HERE / "steamos-root").read_text(encoding="utf-8")
         self.assertIn("cp /etc/quest3-apps $NR/usr/bin/apk", root)
         self.assertIn("cp /etc/quest3-oldvr.so $NR/opt/quest3/oldvr.so", root)
+        self.assertIn("cp /etc/quest3-systemactivities.apk $NR/opt/quest3/systemactivities.apk", root)
         self.assertIn("cp /etc/quest3-crash $NR/opt/quest3/crash", root)
         self.assertNotIn("leptonlog;", root.split("for name in hardware", 1)[1].split("\n", 1)[0])
         with tarfile.open(fileobj=io.BytesIO(port.apps())) as files:

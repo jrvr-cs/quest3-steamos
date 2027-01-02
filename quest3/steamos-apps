@@ -34,7 +34,26 @@ check() {
   ls -la /dev/kgsl-3d0 /dev/ashmem /dev/binder* /dev/dma_heap/ 2>&1 | note
   return $bad
 }
+inside() {
+  local number place box proc=${APPS_PROC:-/proc}
+  [ -n "$package" ] || return 0
+  number=$(cat $logs/*-logcat.log 2>/dev/null | grep -a -o "Start proc [0-9]*:$package/" | tail -n 1 | grep -o '[0-9]*:' | tr -d :)
+  echo "the game is number ${number:-unknown} inside Android" | note
+  [ -z "$number" ] || cat $logs/*-logcat.log | awk -v n="$number" '$3 == n && !/minigbm|ralloc|\(Filename:|GL_[A-Z]+_/ && NF > 6' > /tmp/quest3-apps.game
+  [ -z "$number" ] || { head -n 110 /tmp/quest3-apps.game; echo "== about VR"; tail -n +111 /tmp/quest3-apps.game | grep -a -i -E 'vrapi|ovr|oculus|openxr|xr:|vrdevice|q3oldvr|unable|could not|dlopen|linker' | head -n 60; } | note
+  for place in $proc/[0-9]*; do
+    [ "$(tr '\0' '\n' < $place/cmdline 2>/dev/null | head -n 1)" = "$package" ] || continue
+    echo "== VR files the game has loaded" | note
+    grep -a -i -E 'vrapi|ovrplugin|openxr|/quest3/|steamvr' $place/maps | awk '{ print $2, $3, $6 }' | sort -u | head -n 30 | note
+    ls -laL $place/root/data/quest3/ 2>&1 | note
+    grep -a 'quest3' $place/mountinfo | note
+  done
+  box=$(as_user timeout 15 podman ps --format '{{.Names}}' 2>/dev/null | grep -m 1 '^lepton-')
+  [ -z "$box" ] || as_user timeout 15 podman exec "$box" /system/bin/getprop 2>&1 | grep -E 'soreplace|ro.product.m' | note
+  [ -z "$box" ] || echo "stand-in for Meta's system app: $(as_user timeout 20 podman exec "$box" /system/bin/pm path com.oculus.systemactivities 2>&1 | tail -n 1)" | note
+}
 tell() {
+  inside
   journalctl -u $unit -b --no-pager -o cat 2>/dev/null | tail -n 60 | note
   find "$home/Applications" "$home"/.local/share/Steam/steamapps/compatdata/*/external/Android/obb -name '*.obb' -printf '%M %u %s %p\n' 2>/dev/null | head -n 12 | note
   find "$lepton" -maxdepth 3 \( -name '*.sh' -o -name lepton \) -type f -exec grep -n -i 'obb' {} + 2>/dev/null | head -n 25 | note
@@ -116,7 +135,7 @@ case ${1:-} in
     ;;
   start) [ -n "${2:-}" ] || { echo "apk start NAME"; exit 1; }; start "$2" "${3:-}" ;;
   stop) systemctl stop $unit 2>/dev/null; say "stopped" ;;
-  log) tell; echo "The details are in the log." ;;
+  log) package=$(sed -n 's/^extra data: .* for //p' /tmp/quest3-apps.start 2>/dev/null); tell; echo "The details are in the log." ;;
   *)
     echo "apk check        is everything there for Android apps?"
     echo "apk get hello    downloads a small test app"
