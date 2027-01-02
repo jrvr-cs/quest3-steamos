@@ -1,6 +1,7 @@
 // The way to an installation: welcome, headset, backup, confirmation, installation.
+import { LineEdit } from "std-widgets.slint";
 import { Theme, Ease } from "theme.slint";
-import { App, Page, Stop, CheckLine } from "app.slint";
+import { App, Page, Stop } from "app.slint";
 import { Label, Title, Icon, Button, Kind, Card, Notice, Busy, Waiting, Bar, PartsBar, Check, Select, Body, Filler } from "widgets.slint";
 import { T } from "@strings";
 
@@ -607,57 +608,10 @@ component Tips inherits Rectangle {
     }
 }
 
-// Rows for App.install-stages: the planned pipeline (src/install.rs), shown before
-// anything is downloaded or written. Same row shape as Checks-page's check list.
-component Stage-rows inherits Rectangle {
-    in property <[CheckLine]> items;
-    background: Theme.panel;
-    border-radius: 6px;
-    VerticalLayout {
-        padding-left: 24px;
-        padding-right: 24px;
-        padding-top: 4px;
-        padding-bottom: 4px;
-        for c[i] in root.items : Rectangle {
-            min-height: 56px;
-            if i > 0 : Rectangle { y: 0; height: 1px; background: Theme.border; }
-            HorizontalLayout {
-                padding-top: 14px;
-                padding-bottom: 14px;
-                spacing: 16px;
-                VerticalLayout {
-                    alignment: center;
-                    horizontal-stretch: 1;
-                    Label { text: c.name; font-weight: 600; }
-                    if c.help != "" : Label { text: c.help; color: Theme.dim; wrap: word-wrap; }
-                }
-                Label { text: c.value; color: Theme.dim; vertical-alignment: center; horizontal-alignment: right; wrap: no-wrap; }
-            }
-        }
-    }
-}
-
 export component Installing-page inherits Body {
     gap: 16px;
     work := Work-card { title: T.installing; }
     cable := Cable { }
-    if App.install-stages.length > 0 : VerticalLayout {
-        spacing: 8px;
-        Label { text: "Planned pipeline — nothing is written to the headset"; font-weight: 600; color: Theme.dim; }
-        Stage-rows { items: App.install-stages; }
-    }
-    if App.live && App.model == "3" : VerticalLayout {
-        spacing: 8px;
-        Label { text: "Quest 3 installer"; font-weight: 600; color: Theme.dim; }
-        Label {
-            text: "This app does not drive the real installer's steps itself. Opening it starts its own window, with its own safety prompts — press \"Prepare\" there, then \"Back up Quest OS\".";
-            wrap: word-wrap;
-        }
-        HorizontalLayout {
-            alignment: start;
-            Button { text: "Open the Quest 3 installer"; clicked => { App.open-quest3-installer(); } }
-        }
-    }
     VerticalLayout {
         // (a window too low for the whole page goes without the tips; the details, opened, scroll as before)
         property <bool> room: root.height >= work.preferred-height + cable.preferred-height + tips.preferred-height + unplug.preferred-height + 48px + 4 * root.gap + root.top + 32px;
@@ -667,8 +621,61 @@ export component Installing-page inherits Body {
     }
     Details { }
     Filler { }
-    // Nothing runs yet at this stage, so going back here is safe, unlike a real install.
-    if App.live : Buttons { Button { text: T.back; clicked => { App.back(); } } }
+}
+
+export component Live-setup inherits Body {
+    gap: 18px;
+    Title { text: "Quest " + App.setup-model + " setup"; }
+    Label {
+        text: App.setup-model == "3S"
+            ? "Quest 3S backup is experimental. Restoring a 3S backup is unavailable."
+            : "Prepare the files on this PC, then try SteamOS from memory. A restart returns the headset to Quest OS.";
+        color: Theme.dim;
+    }
+    Card {
+        Label { text: App.setup-status; color: App.setup-error ? Theme.bad : Theme.text; font-weight: 600; }
+        if App.at-work && App.percent != "" : HorizontalLayout {
+            spacing: 12px;
+            Bar { value: App.value; horizontal-stretch: 1; }
+            Label { text: App.percent; }
+        }
+        if App.setup-question != "" : VerticalLayout {
+            spacing: 16px;
+            Label { text: App.setup-question; }
+            HorizontalLayout {
+                alignment: start;
+                spacing: 12px;
+                Button { text: "Cancel"; clicked => { App.backend-answer(false); } }
+                Button { text: "Continue"; kind: Kind.primary; enabled: App.device-ready; clicked => { App.backend-answer(true); } }
+            }
+        }
+        if App.at-work && App.setup-question == "" : HorizontalLayout {
+            alignment: start;
+            Button { text: App.session-running ? "End SteamOS session" : "Stop"; enabled: App.can-stop; clicked => { App.backend-answer(false); } }
+        }
+    }
+    if !App.at-work && !App.device-ready : Label { text: "Go back and check the headset connection again."; color: Theme.warn; }
+    if !App.at-work && App.device-ready : VerticalLayout {
+        spacing: 16px;
+        HorizontalLayout {
+            alignment: start;
+            spacing: 12px;
+            if !App.can-prepare && !App.can-backup && !App.can-download : Button { text: "Retry connection"; clicked => { App.backend-action("retry"); } }
+            if App.can-download : Button { text: "Check release files"; clicked => { App.backend-action("download-parts"); } }
+            if App.can-prepare : Button { text: "Prepare"; kind: Kind.primary; clicked => { App.backend-action("prepare"); } }
+            if App.can-boot : Button { text: "Start SteamOS"; clicked => { App.backend-action("boot"); } }
+        }
+        if App.can-backup : Card {
+            Label { text: "Quest OS backup folder"; font-weight: 600; }
+            LineEdit { text <=> App.backup-dir; }
+            HorizontalLayout {
+                alignment: start;
+                Button { text: "Back up Quest OS"; enabled: App.backup-dir != ""; clicked => { App.backend-action("backup"); } }
+            }
+        }
+    }
+    Filler { }
+    if !App.at-work : Buttons { Button { text: T.back; clicked => { App.back(); } } }
 }
 
 export component Stopped-page inherits Body {

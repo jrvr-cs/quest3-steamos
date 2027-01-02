@@ -1,3 +1,4 @@
+import json
 import os
 import pathlib
 import random
@@ -85,6 +86,10 @@ class BackupTest(unittest.TestCase):
         self.assertNotIn("SERIAL123", (folder / "backup.json").read_text())
         self.assertEqual([item[0] for item in backup.ready("SERIAL123")], [folder])
         self.assertEqual(backup.ready("OTHER"), [])
+        about = json.loads((folder / "backup.json").read_text())
+        (folder / "backup.json").write_text(json.dumps(about | {"device": "panther"}))
+        self.assertEqual(backup.ready("SERIAL123"), [])
+        self.assertEqual(len(backup.ready("SERIAL123", device=None)), 1)
         backup.ask(connect, backup.END).close()
         self.assertEqual(server.wait(10), 0)
 

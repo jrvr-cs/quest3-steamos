@@ -96,7 +96,7 @@ class SteamosTest(unittest.TestCase):
         for name in ("q3s-desktop", "q3s-kmsd", "q3s-remote", "q3s-hardware", "q3s-adb", "q3s-vr", "q3s-wear"):
             (units / "multi-user.target.wants" / f"{name}.service").touch()
         (here / "etc/quest3").touch()
-        for name in ("quest3-status", "quest3-settings", "quest3-wifi", "quest3-wifi-choose", "quest3-vr", "quest3-tracking", "quest3-receive", "quest3-tracking-load", "quest3-off", "quest3-motion", "quest3-sound", "quest3-bluetooth", "quest3-power", "quest3-auto", "quest3-bt", "quest3-floor", "quest3-jumps", "quest3-record", "quest3-recorder.so", "quest3-recorder-check", "quest3-stream", "quest3-video", "quest3-stream-env", "quest3-stream-device", "quest3-decoder.so", "quest3-decoder-check", "quest3-sticks", "quest3-translator", "quest3-pipe", "quest3-ear"):
+        for name in ("quest3-status", "quest3-clips", "quest3-recording", "quest3-settings", "quest3-wifi", "quest3-wifi-choose", "quest3-vr", "quest3-tracking", "quest3-receive", "quest3-tracking-load", "quest3-off", "quest3-motion", "quest3-sound", "quest3-bluetooth", "quest3-power", "quest3-auto", "quest3-bt", "quest3-floor", "quest3-jumps", "quest3-record", "quest3-recorder.so", "quest3-recorder-check", "quest3-stream", "quest3-video", "quest3-stream-env", "quest3-stream-watch", "quest3-stream-device", "quest3-decoder.so", "quest3-decoder-check", "quest3-sticks", "quest3-translator", "quest3-pipe", "quest3-ear"):
             (here / "etc" / name).write_text("x")
         for name in ("wlan.ko", "quest3.wifi", "quest3.tracking", "quest3.sound", "quest3.video"):
             (here / "lib/modules" / name).write_text(name)
@@ -137,9 +137,9 @@ class SteamosTest(unittest.TestCase):
         run("two")
         self.assertEqual((root / "var/lib/q3s/autosleep").read_text(), "0\n")
         self.assertEqual((root / "opt/q2gl/lib/a.so").read_text(), "two")
-        self.assertEqual({path.name for path in (units / "multi-user.target.wants").iterdir()}, {"q3s-autosleep.service", "q3s-desktop.service", "q3s-kmsd.service", "q3s-remote.service", "q3s-vr.service", "q3s-vraffinity.service", "q3s-wear.service", "quest3-wifi.service", "quest3-tracking.service", "quest3-sound.service", "quest3-bluetooth.service", "quest3-power.service", "quest3-auto.service"})
+        self.assertEqual({path.name for path in (units / "multi-user.target.wants").iterdir()}, {"q3s-autosleep.service", "q3s-desktop.service", "q3s-kmsd.service", "q3s-remote.service", "q3s-vr.service", "q3s-vraffinity.service", "q3s-wear.service", "quest3-wifi.service", "quest3-tracking.service", "quest3-sound.service", "quest3-bluetooth.service", "quest3-power.service", "quest3-auto.service", "quest3-record.service"})
         self.assertEqual({path.name for path in (root / "opt/quest3/modules").iterdir()}, {"wlan.ko", "quest3.wifi", "quest3.tracking", "quest3.sound", "quest3.video"})
-        self.assertTrue(all((root / name).is_file() for name in ("usr/bin/record", "opt/quest3/recorder.so", "opt/quest3/recorder-check", "usr/bin/stream", "opt/quest3/video", "opt/quest3/stream-env", "opt/quest3/stream-bin/vrdevice_path", "opt/quest3/decoder.so", "opt/quest3/decoder-check")))
+        self.assertTrue(all((root / name).is_file() for name in ("usr/bin/record", "opt/quest3/quest3-clips", "opt/quest3/quest3-recording", "opt/quest3/stream-watch", "opt/quest3/recorder.so", "opt/quest3/recorder-check", "usr/bin/stream", "opt/quest3/video", "opt/quest3/stream-env", "opt/quest3/stream-bin/vrdevice_path", "opt/quest3/decoder.so", "opt/quest3/decoder-check")))
         self.assertEqual((root / "var/lib/q3s/cefmode").read_text(), "cpu\n")
         self.assertEqual((root / "var/lib/q3s/vrasync").read_text(), "1\n")
         self.assertEqual([(root / "var/lib/q3s" / name).read_text() for name in ("photonms", "predict", "meta_eye_offset")], ["25\n", "100\n", "0 0 0\n"])

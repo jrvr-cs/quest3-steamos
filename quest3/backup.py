@@ -1,7 +1,6 @@
 import argparse
 import hashlib
 import json
-import pathlib
 import re
 import shutil
 import socket
@@ -12,14 +11,15 @@ import zlib
 
 import boot
 import probe
+from paths import DATA
 
 try:
     import zstandard
 except ImportError:
     zstandard = None
 
-HERE = pathlib.Path(__file__).resolve().parent
-IMAGE, FOLDER = HERE / "backup.img", HERE / "backups"
+IMAGE, FOLDER = DATA / "backup.img", DATA / "backups"
+IMAGE_3S = DATA / "backup-3s.img"
 PORT = 10820
 LIST, READ, LOG, END = 1, 2, 3, 4
 REQUEST, HEAD, PIECE = struct.Struct("<8sII32sQQ"), struct.Struct("<IIQQII"), struct.Struct("<QQIII")
@@ -276,8 +276,9 @@ def known(serial=None):
     return sorted(found, key=lambda item: item[1]["made"])
 
 
-def ready(serial=None):
-    return [item for item in known(serial) if item[1]["apps"]]
+def ready(serial=None, device="eureka"):
+    """Whole backups with apps. Only a Quest 3's may be written back or allow writing; device=None: any."""
+    return [item for item in known(serial) if item[1]["apps"] and device in (None, item[1].get("device", "eureka"))]
 
 
 def wrong_with(found):
@@ -310,14 +311,14 @@ def save_log(connect, serial, folder):
     (folder / "kernel.log").write_bytes(text)
 
 
-def make(connect, serial, about, say, progress, stop=lambda: False, room=lambda path: shutil.disk_usage(path.parent).free):
+def make(connect, serial, about, say, progress, stop=lambda: False, room=lambda path: shutil.disk_usage(path.parent).free, *, destination=None):
     found = partitions(connect)
     if wrong := wrong_with(found):
         raise Broken(wrong)
     place = next(item for item in found if item["name"] == APPS)
     if any(data is not None and bytes(data[:7]) == b"SteamOS" for _, _, data in pieces(connect, place["device"], 0, min(MOST, place["size"]))):
         raise Broken("SteamOS is on this headset, not Quest OS. Your older backup stays as it is.")
-    folder = FOLDER / time.strftime("quest-os-%Y%m%d-%H%M%S")
+    folder = (destination or FOLDER) / time.strftime("quest-os-%Y%m%d-%H%M%S")
     folder.mkdir(parents=True)
     about = {"made": time.strftime("%Y-%m-%d %H:%M:%S"), "headset": owner(serial), **about, "apps": False, "whole": False, "disks": [], "partitions": []}
 
@@ -363,10 +364,10 @@ def make(connect, serial, about, say, progress, stop=lambda: False, room=lambda 
     return folder, about
 
 
-def take(say=print, progress=lambda done, total: None, stop=lambda: False, confirm=boot.typed):
+def take(say=print, progress=lambda done, total: None, stop=lambda: False, confirm=boot.typed, device="eureka", *, destination=None):
     ready_now = probe.attached(probe.locate("fastboot"), "fastboot")
     vars_now = bootloader(ready_now[0]) if len(ready_now) == 1 else {}
-    serial = boot.start(IMAGE, confirm)
+    serial = boot.start(IMAGE_3S if device == "panther" else IMAGE, confirm)
     say("Waiting for the headset's storage ...")
     first = find(120, stop)
     if stop():
@@ -375,12 +376,12 @@ def take(say=print, progress=lambda done, total: None, stop=lambda: False, confi
         raise Broken("The headset does not answer. Hold Power for 10 seconds to get back to Quest OS.")
     first.close()
     connect = lambda: find(PATIENCE, stop)
-    logs = HERE / "logs" / time.strftime("backup-%Y%m%d-%H%M%S")
+    logs = DATA / "logs" / time.strftime("backup-%Y%m%d-%H%M%S")
     try:
         save_log(connect, serial, logs)
         (logs / "bootloader.json").write_text(json.dumps(vars_now, indent=1))
         (logs / "partitions.json").write_text(json.dumps(partitions(connect), indent=1))
-        return make(connect, serial, {"bootloader": vars_now}, say, progress, stop)
+        return make(connect, serial, {"bootloader": vars_now, "device": device}, say, progress, stop, destination=destination)
     finally:
         try:
             save_log(lambda: find(3), serial, logs)

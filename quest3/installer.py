@@ -20,6 +20,7 @@ class Window(setup.Phone):
     def __init__(self):
         super().__init__()
         self.jobs, self.worker, self.link, self.marks = queue.Queue(), None, None, []
+        self.device = "eureka"
         self.window = tkinter.Tk()
         self.window.title("SteamOS for Quest 3")
         self.window.configure(background=BACK)
@@ -144,16 +145,23 @@ class Window(setup.Phone):
     def watch(self):
         while True:
             if not self.worker:
-                found, wrong = setup.headset() if setup.probe.locate("adb") else (None, "The headset is looked for once the Android tools are there.")
+                found, wrong = setup.headset(("eureka", "panther")) if setup.probe.locate("adb") else (None, "The headset is looked for once the Android tools are there.")
                 if found:
+                    if found["device"] != self.device:
+                        self.later(self.use, found["device"])
                     problems, _, level = setup.check(found)
-                    self.later(self.tell, *(("\n".join(problems), RED) if problems else (f"Quest 3 found, battery at {level} %, ready.", GREEN)))
+                    self.later(self.tell, *(("\n".join(problems), RED) if problems else (f"Quest 3S found, battery at {level} %. Only Back up Quest OS works for it." if found["device"] == "panther" else f"Quest 3 found, battery at {level} %, ready.", GREEN)))
                 else:
                     self.later(self.tell, wrong, SOFT)
             time.sleep(4)
 
     def tell(self, text, color):
         self.headset.configure(text=text, foreground=color)
+
+    def use(self, device):
+        self.device = device
+        if not self.worker:
+            self.refresh()
 
     def refresh(self):
         left = setup.missing()
@@ -166,6 +174,10 @@ class Window(setup.Phone):
         for button, possible in ((self.keep, now in (None, "quest") and setup.STEPS[0] not in left and setup.STEPS[1] not in left), (self.put, saved and not left and now != "kept"),
                                  (self.test, not left and now == "copied"), (self.stay, not left and now in ("copied", "kept")), (self.back, saved and now in ("half", "copied", "kept"))):
             button.configure(state="normal" if possible else "disabled")
+        if self.device == "panther":
+            for button in (self.main, self.put, self.test, self.stay, self.back):
+                button.configure(state="disabled")
+            self.keep.configure(state="normal" if setup.STEPS[0] not in left else "disabled")
         self.stay.configure(text="Update its start image" if now == "kept" else "Make it permanent")
         self.draw(0, f"{len(left)} of {len(setup.STEPS)} steps are left." if left else "Everything is ready.")
 

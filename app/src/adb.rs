@@ -130,6 +130,7 @@ impl Config {
         let adb = adb.or_else(|| std::env::var_os("Q3S_ADB"));
         let launchers = match adb {
             Some(path) => vec![PathBuf::from(path)],
+            None if crate::bundle::embedded() => vec![crate::bundle::tool("adb")?],
             None if cfg!(windows) => vec![PathBuf::from("adb.exe")],
             None => vec![PathBuf::from("adb"), PathBuf::from("adb.exe")],
         };

@@ -15,6 +15,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--check-bundle" => {
+                q3app::launch::check_bundle()?;
+                println!("Bundled backend and Android tools passed.");
+                return Ok(());
+            }
             "--check-adb" => check_adb = true,
             "--preview" => preview = true,
             "--adb" => adb_path = Some(args.next().ok_or("--adb needs the path to adb")?.into()),
@@ -29,7 +34,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             "--help" | "-h" => {
                 println!(
-                    "Quest3-SteamOS (detection only; cannot install yet — see quest3/ for the working installer)\n\n--adb PATH              ADB executable (otherwise Q3S_ADB or PATH)\n--preview               Sample-data UI gallery, without ADB polling\n--check-adb             Check detection once, without opening a window\n--page NAME\n--theme system|dark|light\n--reduced-motion\n--list-pages\n\nDefault: live ADB device detection for a Quest 3 or Quest 3S. Installation is not connected yet."
+                    "Quest3-SteamOS setup\n\n--adb PATH              ADB executable (otherwise Q3S_ADB, bundled adb or PATH)\n--preview               Sample-data UI gallery, without ADB polling\n--check-bundle          Test packaged tools and backend offline\n--check-adb             Check detection once, without opening a window\n--page NAME\n--theme system|dark|light\n--reduced-motion\n--list-pages\n\nDefault: live ADB device detection for a Quest 3 or Quest 3S. Continue through device checks to open setup."
                 );
                 return Ok(());
             }
@@ -63,9 +68,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         _ => return Err("Unknown theme; use system, dark, or light".into()),
     };
     if !preview && !connection::allowed_page(initial) {
-        return Err(
-            "That page is available only with --preview; installation is not connected yet.".into(),
-        );
+        return Err("Open setup through device checks, or use --preview for sample pages.".into());
     }
     let ui = gui::create(initial)?;
     gui::set_look(&ui, look);

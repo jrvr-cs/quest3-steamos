@@ -13,7 +13,7 @@ sys.path.insert(0, str(ROOT / "quest3s"))
 import pack_ramtest as port
 
 import check_module
-from paths import settings_in_memory
+from paths import DATA, settings_in_memory
 from check_kernel import plain, words
 
 LINUX = HERE / "base" / "linux.cpio.gz"
@@ -40,7 +40,7 @@ adsp cdsp q6v5 battery_charger pmic_glink altmode ucsi charging_dock external_ba
 """.split()))
 
 
-def load_order(files, depends, only=(), before=()):
+def load_order(files, depends, only=(), before=(), listed="quest3-modules.txt"):
     known = {plain(name): name for name in files}
     needs = {plain(name): [plain(other) for other in others] for name, others in depends.items()}
     order = [plain(name) for name in before]
@@ -54,7 +54,7 @@ def load_order(files, depends, only=(), before=()):
             add(other, (*trail, name))
         order.append(name)
 
-    wanted = [name for name in sorted(words("quest3-modules.txt") - words("quest3-left-out.txt")) if not NOT_IN_TEST.search(name)]
+    wanted = [name for name in sorted(words(listed) - words("quest3-left-out.txt")) if not NOT_IN_TEST.search(name)]
     for name in only or [name for name in wanted if name != "msm_drm"] + ["msm_drm"]:
         add(name)
     return [known[name] for name in order[len(before):]]
@@ -94,7 +94,9 @@ def storage(folder, modules_path, order, program="q3keep"):
         for item in files:
             if item.isfile() and item.name.endswith(".ko"):
                 data[plain(item.name)] = files.extractfile(item).read()
-    for path in sorted(folder.glob("*.ko")):
+    if not folder:  # the Quest 3S's kernel build has its storage drivers among its own
+        needs = dependencies(modules_path)
+    for path in sorted(folder.glob("*.ko")) if folder else ():
         driver = path.read_bytes()
         wrong = check_module.problems(driver, modules_path)[0]
         if wrong:
@@ -148,18 +150,23 @@ def desktop(mesa):
     return [(name, data, mode) for name, (data, mode) in files.items()]
 
 
-def build(kernel_path, modules_path, extra=(), mesa=None, keep=None, put=False):
+def build(kernel_path, modules_path, extra=(), mesa=None, keep=None, put=False, quest3s=False):
+    """quest3s: only the image that reads a Quest 3S's storage for a backup."""
     kernel, drivers = port.built(kernel_path, modules_path)
     forbidden = words("quest3-left-out.txt")
-    names = [pathlib.PurePosixPath(name).name for name, _, _ in drivers]
+    if quest3s:  # its build has the drivers the Quest 3's leaves out: they stay out of the first ones loaded
+        drivers_loaded = [d for d in drivers if plain(pathlib.PurePosixPath(d[0]).name) not in forbidden and "ufs" not in d[0]]
+    else:
+        drivers_loaded = drivers
+    names = [pathlib.PurePosixPath(name).name for name, _, _ in drivers_loaded]
     found = [name for name in names if plain(name) in forbidden]
     if found:
         raise ValueError(f"must not be in the image: {found}")
-    open_doors = [name for name, data, _ in drivers if plain(pathlib.PurePosixPath(name).name) in GUARDED and GUARD not in data]
+    open_doors = [name for name, data, _ in drivers_loaded if plain(pathlib.PurePosixPath(name).name) in GUARDED and GUARD not in data]
     if open_doors:
         raise ValueError(f"these drivers would let a program change the motion chip's firmware: {open_doors}")
     depends = dependencies(modules_path)
-    order = load_order(names, depends)
+    order = load_order(names, depends, listed="quest3s-modules.txt" if quest3s else "quest3-modules.txt")
     later = load_order(names, depends, ("gpucc_anorak", "msm_kgsl"), order) if extra else []
     wifi = load_order(names, depends, WIFI, [*order, *later]) if mesa else []
     tracking = load_order(names, depends, TRACKING, [*order, *later]) if mesa else []
@@ -180,7 +187,7 @@ def build(kernel_path, modules_path, extra=(), mesa=None, keep=None, put=False):
             print(f"The faster waiting for Windows games is left out: {'; '.join(wrong)}.")
         else:
             own.append((f"usr/share/q3svr/ntsync-{check_module.release(module)}.ko", module, 0o100644))
-    if keep:
+    if keep or quest3s:
         own += storage(keep, modules_path, [*order, *later], "q3put" if mesa or put else "q3keep")
         if mesa:
             own.append(("etc/steamos-own", text("steamos-own"), 0o100644))
@@ -190,35 +197,46 @@ def build(kernel_path, modules_path, extra=(), mesa=None, keep=None, put=False):
     archive = b"".join(port.newc(*entry, number) for number, entry in enumerate(own, 0x7001)) + port.newc("TRAILER!!!", b"", 0, 0)
     ramdisk = b"\0" * 4 + LINUX.read_bytes() + gzip.compress(archive, 6, mtime=0)
     pages = lambda data: data + b"\0" * (-len(data) % PAGE)
-    return header(len(kernel), len(ramdisk), OPTIONS + ((OWN if keep else STEAMOS) if mesa else " quest3_keep=1" if keep else "")) + pages(kernel) + pages(ramdisk), order
+    return header(len(kernel), len(ramdisk), OPTIONS + ((OWN if keep else STEAMOS) if mesa else " quest3_keep=1 quest3_device=panther" if quest3s else " quest3_keep=1" if keep else "")) + pages(kernel) + pages(ramdisk), order
 
 
 def main(arguments=None):
     options = argparse.ArgumentParser(description="Makes the Quest 3's RAM test image. It is for fastboot boot only.")
-    options.add_argument("--parts", type=pathlib.Path, default=HERE / "parts", help="folder with Image-Quest3 and modules-Quest3.tar.gz of the quest3-kernel build")
+    options.add_argument("--parts", type=pathlib.Path, help="folder with the kernel and drivers of the quest3-kernel build (quest3s-kernel with --quest3s)")
     options.add_argument("--steamos", action="store_true", help="the image that starts SteamOS, with its disk on the PC (steamos.py)")
     options.add_argument("--backup", action="store_true", help="the image that reads the headset's storage for backup.py")
     options.add_argument("--install", action="store_true", help="the image that writes SteamOS or a backup to the headset for install.py")
     options.add_argument("--own", action="store_true", help="with --steamos: SteamOS's disk is in the headset, not on the PC")
+    options.add_argument("--quest3s", action="store_true", help="with --backup: for the Quest 3S")
     options.add_argument("--out", type=pathlib.Path)
     chosen = options.parse_args(arguments)
-    drivers = HERE / "prebuilt" / "kernel" / "storage"
-    if chosen.backup or chosen.install:
-        image, _ = build(chosen.parts / "Image-Quest3", chosen.parts / "modules-Quest3.tar.gz", keep=drivers, put=chosen.install)
-        out = chosen.out or HERE / ("install.img" if chosen.install else "backup.img")
+    if chosen.quest3s:
+        if not chosen.backup or chosen.install or chosen.steamos:
+            return "For the Quest 3S there is only the backup image: --backup --quest3s."
+        parts = chosen.parts or DATA.parent / "quest3s" / "parts"
+        image, _ = build(parts / "Image-Quest3S", parts / "q3smodules-Quest3S.tar.gz", quest3s=True)
+        out = chosen.out or DATA / "backup-3s.img"
         out.write_bytes(image)
         print(f"{out}: {len(image) / 2**20:.1f} MiB")
         return None
-    extra = graphics(HERE / "firmware", None if chosen.steamos else chosen.parts / "q3sgputest.tar.gz")
+    chosen.parts = chosen.parts or DATA / "parts"
+    drivers = HERE / "prebuilt" / "kernel" / "storage"
+    if chosen.backup or chosen.install:
+        image, _ = build(chosen.parts / "Image-Quest3", chosen.parts / "modules-Quest3.tar.gz", keep=drivers, put=chosen.install)
+        out = chosen.out or DATA / ("install.img" if chosen.install else "backup.img")
+        out.write_bytes(image)
+        print(f"{out}: {len(image) / 2**20:.1f} MiB")
+        return None
+    extra = graphics(DATA / "firmware", None if chosen.steamos else chosen.parts / "q3sgputest.tar.gz")
     mesa = chosen.parts / "q2gl-Quest3.tar.gz" if chosen.steamos else None
     if mesa and not mesa.is_file():
         return f"{mesa} is missing: it is in the download q2gl-aarch64 of the workflow build-mesa-gl."
-    if mesa and not (HERE / "firmware" / "qca6490" / "amss20.bin").is_file():
+    if mesa and not (DATA / "firmware" / "qca6490" / "amss20.bin").is_file():
         return "The files for graphics and Wi-Fi are missing: python quest3\\firmware.py copies them from the headset in Quest OS."
     image, order = build(chosen.parts / "Image-Quest3", chosen.parts / "modules-Quest3.tar.gz", extra, mesa, drivers if chosen.own and mesa else None)
     if chosen.own and len(image) > LARGEST_START:
         return f"The start image has {len(image) / 2**20:.1f} MiB, the headset has room for {LARGEST_START >> 20}."
-    out = chosen.out or HERE / (("steamos-own.img" if chosen.own else "steamos.img") if chosen.steamos else "ram-test.img")
+    out = chosen.out or DATA / (("steamos-own.img" if chosen.own else "steamos.img") if chosen.steamos else "ram-test.img")
     out.write_bytes(image)
     print(f"{out}: {len(image) / 2**20:.1f} MiB, {len(order)} drivers, {'with' if extra else 'WITHOUT'} the graphics {'driver' if chosen.steamos else 'test'}")
 

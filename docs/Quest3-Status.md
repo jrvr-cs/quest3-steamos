@@ -43,7 +43,13 @@ The tests are described in [Quest3-RAM-Test.md](Quest3-RAM-Test.md), the differe
 
 ## With the installer
 
-`python quest3\installer.py` (needs `python -m pip install pillow zstandard`), or `Quest3-SteamOS.exe` from the workflow `build-quest3-installer`. It does the steps below by itself, shows what is missing, and starts SteamOS from memory after a question. Only the buttons described in "SteamOS on the headset" can write to the headset.
+The `build-quest3-installer` workflow builds the standalone [desktop app](../app/README.md)
+for Windows (`quest3-steamos-app.exe`) and Linux (`Quest3-SteamOS-x86_64.AppImage`).
+It supports Quest 3 setup, backup and RAM boot. Python and Android tools are bundled.
+
+The instructions below describe the legacy Python installer. Run
+`python -m pip install pillow zstandard`, then `python quest3\installer.py`.
+Only the buttons described in "SteamOS on the headset" can write to the headset.
 
 In Quest OS it asks for an unlocked bootloader, root access (`su -c id`, which only reads), this Quest OS build and a charged battery before it goes on. Once SteamOS is on the headset, these are not asked again.
 

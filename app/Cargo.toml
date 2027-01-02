@@ -1,6 +1,6 @@
 [package]
 name = "quest3-steamos-app"
-description = "Quest3-SteamOS desktop companion: headset detection and root/bootloader checks. Does not install; see quest3/ for the working installer."
+description = "Desktop companion for Quest 3 and Quest 3S detection, backups and Quest 3 SteamOS RAM boot."
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.95"
@@ -12,7 +12,10 @@ default-run = "quest3-steamos-app"
 name = "q3app"
 
 [dependencies]
+flate2 = "1"
 serde_json = "1"
+tar = "0.4"
+tempfile = "3"
 slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg", "renderer-software", "accessibility", "unstable-winit-030"] }
 
 [build-dependencies]

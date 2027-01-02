@@ -6,9 +6,10 @@ HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import setup_steps as setup
 import valve
+from paths import DATA
 
 RELEASES = "https://github.com/jrvr-cs/quest3-steamos/releases/download"
-FOLDERS = {"Quest3": HERE / "parts", "Quest3S": HERE.parent / "quest3s" / "parts"}
+FOLDERS = {"Quest3": DATA / "parts", "Quest3S": DATA.parent / "quest3s" / "parts"}
 
 
 def download(headset, release, folder=None, fetch=valve.fetch, save=valve.save):

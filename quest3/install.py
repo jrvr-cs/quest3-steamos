@@ -1,6 +1,5 @@
 import hashlib
 import json
-import pathlib
 import struct
 import time
 import zlib
@@ -10,10 +9,10 @@ import boot
 import disk as storage
 import image
 import probe
+from paths import DATA
 import steamos
 
-HERE = pathlib.Path(__file__).resolve().parent
-IMAGE, OWN = HERE / "install.img", HERE / "steamos-own.img"
+IMAGE, OWN = DATA / "install.img", DATA / "steamos-own.img"
 ERASE, WRITE, HOME, MENU = 10, 11, 12, 13
 ANSWER = struct.Struct("<IIQ")
 MB, PAGE, JOB = 1 << 20, 4096, 48 << 20
@@ -329,7 +328,7 @@ def session(work, leave, say, progress, stop, confirm, needed=None):
     if not first:
         raise backup.Broken("The headset does not answer. Nothing was written. Hold Power for 10 seconds.")
     first.close()
-    logs = HERE / "logs" / time.strftime("install-%Y%m%d-%H%M%S")
+    logs = DATA / "logs" / time.strftime("install-%Y%m%d-%H%M%S")
     headset = Headset(lambda: backup.find(backup.PATIENCE, stop), serial, folder, about, say, progress, stop)
     safe = state(serial).get("stage") in (None, "quest")
     try:

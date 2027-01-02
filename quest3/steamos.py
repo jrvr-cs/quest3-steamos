@@ -14,6 +14,7 @@ import time
 import boot
 import disk as storage
 import probe
+from paths import DATA
 import tracking
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -21,7 +22,7 @@ sys.path.insert(0, str(HERE.parent / "tools"))
 import q3s_serve as serve
 
 serve.HEADSET = boot.ADDRESS
-IMAGE, DISK = HERE / "steamos.img", HERE / "steamos" / "rootfs.img"
+IMAGE, DISK = DATA / "steamos.img", DATA / "steamos" / "rootfs.img"
 SIZE = 10 << 30
 TRACKING_PORT = serve.PORT + 4
 SHOWN = b"quest3", b"q3s-kms:", b"q3s-display:", b"q3s-gpuwarp:", b"btrfstune:"
@@ -206,7 +207,7 @@ def send(link, archive, version):
         print(f"The files for head tracking did not arrive: {error}")
 
 
-def main(confirm=boot.typed, opened=lambda link: None):
+def main(confirm=boot.typed, opened=lambda link: None, stopped=lambda: False):
     if not IMAGE.is_file():
         return f"{IMAGE} is missing: run python quest3\\image.py --steamos first."
     wrong = problem(DISK)
@@ -230,10 +231,13 @@ def main(confirm=boot.typed, opened=lambda link: None):
     print(f"SteamOS's disk has {disk.size >> 30} GB. It takes room on this PC only as it fills up.")
     window = None
     serial = boot.start(IMAGE, confirm)
-    folder = HERE / "logs" / time.strftime("steamos-%Y%m%d-%H%M%S")
+    folder = DATA / "logs" / time.strftime("steamos-%Y%m%d-%H%M%S")
     folder.mkdir(parents=True)
     print("Waiting for the headset. Keep this window open: SteamOS's disk is on this PC.")
-    link = serve.find()
+    link = serve.find(stopped=stopped)
+    if link is None:
+        disk.close()
+        return "Stopped waiting for the headset."
 
     def note(text):
         print(text, flush=True)
@@ -243,7 +247,7 @@ def main(confirm=boot.typed, opened=lambda link: None):
     opened(session)
     print(f"The headset has its disk, {disk.count * serve.BLOCK >> 20} MB of changes from before. Log: {folder}")
     if importlib.util.find_spec("PIL"):
-        window = subprocess.Popen([*probe.python(), str(HERE / "window.py")])
+        window = subprocess.Popen([*probe.python(), str(HERE / "window.py")], stdin=subprocess.DEVNULL, stdout=sys.stderr)
     else:
         print("No window with the desktop on this PC: it needs Pillow (python -m pip install pillow).")
     note("The headset has its disk.")

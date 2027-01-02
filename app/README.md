@@ -1,14 +1,10 @@
 # Quest3-SteamOS desktop app
 
-**This app cannot install SteamOS yet.** It only detects a connected headset
-over ADB and checks its root access and bootloader lock state; it has no
-installer backend. For the project's actual, working installer, see
-[`quest3/`](../quest3/) (`python quest3/installer.py`, see the repository
-[README](../README.md)).
-
-Native Rust + Slint 1.19.1 UI, adapted from Quest1-SteamOS. The same shared
-theme, widgets, transitions and responsive page layouts are used for setup,
-progress, recovery, settings, and headset management.
+The Rust and Slint app runs the [headless installer backend](../docs/Backend.md)
+through a private process. On Quest 3 it can prepare SteamOS, back up Quest OS
+and start a PC-backed RAM session. Quest 3S supports release downloads and an
+**experimental backup** that has not been tested on real hardware. The app
+cannot restore a 3S backup or install SteamOS permanently.
 
 **Normal launches use live ADB device detection.** Connect a Quest 3 or Quest 3S
 with USB debugging enabled, then choose “Connect headset.” The app updates
@@ -16,9 +12,7 @@ automatically as devices connect, disconnect, go offline, or wait for USB
 debugging permission. It recognizes both headsets by their upstream device
 codes, `eureka` for Quest 3 and `panther` for Quest 3S, plus a Quest model
 name (`panther` is also used by a phone), and keeps selection attached to
-device identity when rows move. Detection only; this repository targets the
-Quest 3S is for developers only (see the repository README): the app can fetch
-its files, but installs nothing on it.
+device identity when rows move.
 
 After device selection, Continue opens Connection details and runs two
 read-only ADB checks against that selected headset:
@@ -28,40 +22,55 @@ read-only ADB checks against that selected headset:
 | Root access | `su -c id` | output contains `uid=0` |
 | Bootloader | `getprop ro.boot.flash.locked` | `0` (unlocked) |
 
-Continuing to the planned pipeline needs both: root access and an unlocked
-bootloader. Either missing, or a read failure, shows an error and blocks
-Continue; retrying re-runs both checks, and changing devices or disconnecting
-invalidates earlier results. Installation and device management are not
-implemented. Neither check writes to the device, flashes anything, or invokes
-the existing Python scripts; passing both lets Continue show the planned
-pipeline on the Installing page (below), and does not unblock the installer
-backend check above, which stays "Not connected." Use `--preview` for the
-separate sample-data page gallery; that mode never starts the ADB monitor.
+Both checks must pass. Changing the selected device or disconnecting it
+invalidates the results. Continue opens setup and queries the backend for
+available commands. Preview mode uses sample data and starts neither the ADB
+monitor nor the backend.
 
-### Release files
+### Setup
 
-A release build of a clean `v*` tag downloads that tag's files from the
-published release of the same name on `jrvr-cs/quest3-steamos` when you reach
-the Installing page, and checks them (`quest3/download_parts.py`). Quest 3 files
-go to `quest3/parts/`, Quest 3S files to `quest3s/parts/`. Other builds download
-nothing.
+A release build from a clean version tag checks that release's files on
+`jrvr-cs/quest3-steamos` when setup opens. The actions remain disabled if that
+download fails. Use **Check release files** to retry. Development builds use
+local components in `quest3/parts/` or `quest3s/parts/` under the data directory
+and skip the automatic release download. **Prepare** can still retrieve SteamOS
+from Valve. The app reads device-specific firmware from the user's headset.
 
-### Planned pipeline (nothing is written to the headset)
+For a backup, enter an absolute folder path. The default is
+`Documents/Quest3-SteamOS/Backups` under your home directory. Keep the actual
+backup folder when moving machines. The older Python installer looks for
+backups under `quest3/backups` by default.
 
-A rooted, bootloader-unlocked headset's Installing page lists what `src/install.rs`
-currently has to say about an install pipeline: nothing yet, for either
-headset. Each shows a single placeholder line pointing to `quest3/` as this
-project's real, working installer instead. The pipeline itself assembles and
-writes nothing.
+For a Quest 3 RAM boot, choose **Prepare**, then **Start SteamOS**. Review
+the full confirmation in the app. Keep the app and USB cable connected while
+SteamOS uses the PC disk. **End SteamOS session** asks the disk server to shut
+down. During other work **Stop** requests cancellation at the next checkpoint.
 
-For a Quest 3 specifically, the Installing page also has an "Open the Quest 3
-installer" button (`src/launch.rs`). It hands off to the existing,
-working `quest3/installer.py` by starting it as its own separate window —
-this app does not drive its steps, parse its output, or touch the headset
-itself. If it stops with an error right after the start, the app says so. In the
-installer, press "Prepare", then "Back up Quest OS" before anything that writes
-to the headset. There is no such button for a Quest 3S:
-`quest3/installer.py` only supports the Quest 3.
+### Backend location
+
+Builds from `app/build.sh` embed the Python interpreter, backend scripts,
+Pillow, Tk, zstandard, RAM-image resources, ADB and fastboot. Distribute just
+`app/dist/Quest3-SteamOS-x86_64.AppImage` on Linux or
+`app/dist/quest3-steamos-app.exe` on Windows. Users need no checkout, Python
+installation or separate Android platform-tools. The OS still needs USB access
+and a compatible desktop environment. Setup still downloads OS and release files.
+
+The app unpacks its runtime once per bundle into a versioned user cache.
+The default cache is `$XDG_CACHE_HOME/quest3-steamos/runtime` (usually
+`~/.cache/quest3-steamos/runtime`) or `%LOCALAPPDATA%\quest3-steamos\runtime`.
+Close the app and its sessions before clearing cached versions. Persistent
+data, including parts, firmware, disk changes and logs, lives separately:
+
+- Linux uses `$XDG_DATA_HOME/quest3-steamos` or `~/.local/share/quest3-steamos`.
+- Windows uses `%LOCALAPPDATA%\Quest3-SteamOS`.
+- Set `Q3S_DATA_DIR` to an absolute directory to choose a different drive.
+  Keep the same path between runs. Backups use the destination selected in the UI.
+
+Plain Cargo builds retain the development workflow. They look for
+`backend/quest3-backend` (Windows adds `.exe`) beside the executable.
+Untagged builds can use an absolute `Q3S_BACKEND` path. Debug builds also
+support running `quest3/backend.py` from the checkout with system Python.
+In that mode the checkout is the data directory.
 
 ## Run
 
@@ -84,8 +93,9 @@ selects the software renderer when GPU rendering is unavailable.
 Use the same OS/environment where `adb devices -l` sees your headset. The app
 first queries the existing ADB server at `127.0.0.1:5037`, using the read-only
 `host:devices-l` request adapted from Quest1-SteamOS. If no local server answers,
-it tries a bounded `adb start-server` using your installed platform-tools. It
-does not replace a running server or download another ADB version.
+it tries a bounded `adb start-server` using the bundled tool. The
+`--adb` option takes precedence over `Q3S_ADB`, which takes precedence over
+the bundle. Plain Cargo builds fall back to the system PATH.
 
 ```sh
 ./app/dist/quest3-steamos-app --check-adb
@@ -115,17 +125,33 @@ between Windows and WSL. Run the app alongside the working ADB environment.
 | `src/gui.rs` | Shared UI callbacks and sample data for preview mode |
 | `src/adb.rs` | ADB inventory, selected-device root/bootloader-unlock checks and bounded server startup |
 | `src/connection.rs` | Background monitor, device selection and asynchronous root/bootloader checks |
-| `src/install.rs` | Planned install pipeline stages shown on the Installing page; describes, never runs |
-| `src/launch.rs` | Quest 3 only: starts `quest3/installer.py` as its own window |
+| `src/install.rs` | Supported backend operations |
+| `src/launch.rs` | Helper discovery, process lifetime and JSON Lines protocol |
+| `src/parts.rs` | Setup actions, confirmations, session control and progress |
 | `lang/en.json` | English strings; add `lang/<code>.json` to register a language |
 | `build.rs` | Validates catalogs and compiles strings and Slint into the binary |
 | `assets/fonts/` | Figtree and JetBrains Mono plus their original licenses |
 
 ## Build and inspect
 
+Use **Actions → build-desktop-app → Run workflow** for native Linux and
+Windows builds. Each job uploads the single tested executable. On Linux,
+run `chmod +x Quest3-SteamOS-x86_64.AppImage` after extracting the Actions ZIP.
+Choose a clean version tag with published model files for automatic downloads.
+
+Use **Actions → build-quest3-installer** to prepare a draft. It calls the same
+desktop workflow. Leave `release` empty to build and test only. With a version
+such as `v0.2.0`, it collects the model files and checksum manifests and
+attaches them alongside both executables to a draft. Select the commit to
+release. An existing tag must match that commit. For a new version, each
+runner creates a local tag so the app knows which release to download from.
+The workflow leaves publication to the maintainer.
+
+For local builds, run these commands from the repository root.
+
 ```sh
 cargo fetch --locked --manifest-path app/Cargo.toml
-app/build.sh --binary-only       # release executable and dependency notices
+app/build.sh --binary-only       # self-contained native executable, no AppImage
 app/build.sh                     # Linux x86_64 executable and AppImage
 app/build.sh --debug             # faster development AppImage
 cargo test --locked --manifest-path app/Cargo.toml
@@ -135,10 +161,22 @@ cargo run --locked --manifest-path app/Cargo.toml --example gallery -- app/dist/
 The gallery renders every preview screen and synthetic live-connection states
 in light and dark mode without a display or USB device. It also accepts a narrow window size, such as `480 800`.
 
-AppImage packaging needs `curl`, Python 3, `sha256sum` and network access for
-checksum-pinned AppImage tools. Output goes to `app/dist/`. Building for Windows
-with its Rust toolchain produces a native `.exe`; macOS produces a native binary.
-Windows and macOS packaging are not yet configured or verified.
+Run the build from a Git checkout on Linux x86_64 or in Git Bash on Windows
+x86_64 with native Rust and Python. Supply Python 3.11–3.14 with Tk, venv and
+pip. Use `PYTHON` to select an interpreter. The first build needs network access.
+The build creates an isolated environment under `.build/`, installs
+`requirements-build.txt`, freezes the helper, verifies the pinned Android tools,
+then embeds the archive during Cargo compilation. Linux AppImage packaging also
+needs `curl` and `sha256sum`. Downloads are cached under `.build/`.
+
+Each build copies its output into a temporary directory and runs
+`--check-bundle` with an empty search path. The check loads the real backend,
+reads image resources, tests both Android tools and validates the capabilities
+protocol for both models. It needs no USB device or network. To rerun it:
+
+```sh
+python3 app/check_bundle.py app/dist/Quest3-SteamOS-x86_64.AppImage
+```
 
 ## Licensing and origin
 

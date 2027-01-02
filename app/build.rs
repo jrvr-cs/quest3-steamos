@@ -7,6 +7,18 @@ fn main() {
     println!("cargo:rerun-if-changed=ui");
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
     let root = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
+    println!("cargo:rerun-if-env-changed=Q3S_BUNDLE_SHA256");
+    let bundle = match env::var("Q3S_BUNDLE_SHA256") {
+        Ok(id) => {
+            assert!(id.len() == 64 && id.bytes().all(|c| c.is_ascii_hexdigit()));
+            let os = if cfg!(windows) { "win" } else { "linux" };
+            let archive = root.join(format!("../.build/app-{os}/backend.tar.gz"));
+            println!("cargo:rerun-if-changed={}", archive.display());
+            format!("Some(({id:?}, include_bytes!({archive:?})))")
+        }
+        Err(_) => "None".into(),
+    };
+    write_if_new(&out.join("bundle.rs"), &bundle);
 
     let mut langs: Vec<_> = fs::read_dir("lang")
         .unwrap()
@@ -89,10 +101,11 @@ fn version() {
         }),
         false => None,
     };
-    println!("cargo:rustc-env=APP_VERSION={}", version.unwrap_or(package));
+    let profile = env::var("PROFILE").unwrap();
+    println!("cargo:rustc-env=APP_VERSION={} · {profile}", version.unwrap_or(package));
     // only a release build of a clean, tagged commit downloads that release's files
     let exact = ["describe", "--tags", "--exact-match", "--match", "v[0-9]*", "--dirty"];
-    if ours && env::var("PROFILE").as_deref() == Ok("release") {
+    if ours && profile == "release" {
         if let Some(tag) = git(&exact).filter(|tag| !tag.ends_with("-dirty")) {
             println!("cargo:rustc-env=APP_RELEASE={tag}");
         }

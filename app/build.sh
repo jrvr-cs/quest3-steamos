@@ -12,22 +12,36 @@ for arg in "$@"; do
         *) echo "Usage: app/build.sh [--debug] [--binary-only]" >&2; exit 2 ;;
     esac
 done
+BUILD=$(cd .. && pwd)/.build
+PYTHON=${PYTHON:-}
+EXE=quest3-steamos-app
+case "$(uname -s)-$(uname -m)" in
+    Linux-x86_64) PYTHON=${PYTHON:-python3}; VENV=$BUILD/app-python/bin/python ;;
+    MINGW*-x86_64|MSYS*-x86_64) PYTHON=${PYTHON:-python}; VENV=$BUILD/app-python-win/Scripts/python.exe; EXE=$EXE.exe ;;
+    *) PYTHON=${PYTHON:-python3}; VENV=; echo "Building only the UI. Bundling requires Linux or Windows x86_64." >&2 ;;
+esac
+unset Q3S_BUNDLE_SHA256
+if [ -n "$VENV" ]; then
+    if [ ! -f "$VENV" ]; then
+        "$PYTHON" -m venv "$(dirname "$(dirname "$VENV")")"
+    fi
+    "$VENV" -m pip install --cache-dir "$BUILD/pip" --disable-pip-version-check --quiet -r requirements-build.txt
+    Q3S_BUNDLE_SHA256=$("$VENV" package_backend.py)
+    export Q3S_BUNDLE_SHA256
+fi
 if [ "$PROFILE" = release ]; then
     cargo build --release --locked
 else
     cargo build --locked
 fi
-TARGET=$(cargo metadata --no-deps --format-version 1 --locked | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')
+TARGET=$(cargo metadata --no-deps --format-version 1 --locked | "$PYTHON" -c 'import json,pathlib,sys; sys.stdout.write(pathlib.Path(json.load(sys.stdin)["target_directory"]).as_posix())')
 mkdir -p dist
-python3 licences.py > dist/licences.txt
-case "$(uname -s)" in
-    Linux) EXE=quest3-steamos-app ;;
-    *) EXE=quest3-steamos-app.exe; [ -f "$TARGET/$PROFILE/$EXE" ] || EXE=quest3-steamos-app ;;
-esac
+"$PYTHON" licences.py > dist/licences.txt
 install -m755 "$TARGET/$PROFILE/$EXE" "dist/$EXE"
 if [ "$(uname -s)" = Linux ] && command -v strip >/dev/null 2>&1; then
     strip --strip-debug "dist/$EXE"
 fi
+if [ -n "$VENV" ]; then "$PYTHON" check_bundle.py "dist/$EXE"; fi
 if [ "$BINARY_ONLY" = 1 ]; then exit 0; fi
 if [ "$(uname -s)" != Linux ] || [ "$(uname -m)" != x86_64 ]; then
     echo "Native executable: app/dist/$EXE. AppImage packaging requires Linux x86_64."
@@ -41,16 +55,24 @@ RT=20251108
 RTSUM=2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT HUP INT TERM
-curl -fsSL --retry 3 -o "$WORK/tool" "https://github.com/AppImage/appimagetool/releases/download/$TOOL/appimagetool-x86_64.AppImage"
-curl -fsSL --retry 3 -o "$WORK/runtime" "https://github.com/AppImage/type2-runtime/releases/download/$RT/runtime-x86_64"
-printf '%s  %s\n' "$TOOLSUM" "$WORK/tool" "$RTSUM" "$WORK/runtime" | sha256sum -c -
+fetch() {
+    if [ ! -f "$1" ]; then
+        curl -fsSL --retry 3 -o "$WORK/download" "$3"
+        printf '%s  %s\n' "$2" "$WORK/download" | sha256sum -c -
+        mv "$WORK/download" "$1"
+    fi
+    printf '%s  %s\n' "$2" "$1" | sha256sum -c -
+    cp "$1" "$WORK/$4"
+}
+fetch "../.build/appimagetool-$TOOL" "$TOOLSUM" "https://github.com/AppImage/appimagetool/releases/download/$TOOL/appimagetool-x86_64.AppImage" tool
+fetch "../.build/runtime-$RT" "$RTSUM" "https://github.com/AppImage/type2-runtime/releases/download/$RT/runtime-x86_64" runtime
 chmod +x "$WORK/tool"
 APPDIR="$WORK/AppDir"
 mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/share/doc/quest3-steamos-app"
 install -m755 "dist/$EXE" "$APPDIR/usr/bin/quest3-steamos-app"
 cat > "$APPDIR/AppRun" <<'EOF'
 #!/bin/sh
-APPDIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+APPDIR=${0%/*}
 exec "$APPDIR/usr/bin/quest3-steamos-app" "$@"
 EOF
 chmod +x "$APPDIR/AppRun"
@@ -67,4 +89,5 @@ Categories=Utility;
 Terminal=false
 EOF
 ARCH=x86_64 "$WORK/tool" --appimage-extract-and-run --no-appstream --runtime-file "$WORK/runtime" "$APPDIR" dist/Quest3-SteamOS-x86_64.AppImage
+"$PYTHON" check_bundle.py dist/Quest3-SteamOS-x86_64.AppImage
 echo "Built app/dist/Quest3-SteamOS-x86_64.AppImage"

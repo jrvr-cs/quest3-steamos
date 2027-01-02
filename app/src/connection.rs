@@ -1,7 +1,7 @@
 //! Live ADB inventory and UI selection. Installation remains a separate backend.
 use crate::{
     adb::{self, Snapshot, Status},
-    gui, install,
+    gui,
     ui::{App, CheckLine, Device, Headset, Main, Page, T},
 };
 use slint::{ComponentHandle, ModelRc, VecModel};
@@ -112,15 +112,18 @@ impl State {
                 gui::show(ui, Page::Checks);
                 return self.begin_device_check(ui);
             }
-            // Root and bootloader unlock confirmed: show the planned pipeline.
-            // Nothing downloads or writes anything yet; see src/install.rs.
-            Page::Checks if matches!(self.check, CheckState::Done { root: true, unlocked: true }) =>
+            Page::Checks
+                if matches!(
+                    self.check,
+                    CheckState::Done {
+                        root: true,
+                        unlocked: true
+                    }
+                ) =>
             {
                 gui::show(ui, Page::Installing);
-                ui.global::<App>().set_flash(
-                    "This lists the planned pipeline. No files are downloaded or written yet."
-                        .into(),
-                );
+                ui.global::<App>().set_step(0);
+                ui.global::<App>().set_step_works(false);
             }
             _ => {}
         }
@@ -237,10 +240,7 @@ impl State {
         } else if let Some(device) = selected {
             (
                 "Headset connected",
-                format!(
-                    "{} is authorized over USB debugging. Device detection is working; installation is not connected yet.",
-                    device.title()
-                ),
+                format!("{} is authorized over USB debugging.", device.title()),
             )
         } else if devices.iter().any(|d| d.ready()) {
             (
@@ -312,7 +312,13 @@ impl State {
                 ),
             ),
         };
-        let ready = matches!(self.check, CheckState::Done { root: true, unlocked: true });
+        let ready = matches!(
+            self.check,
+            CheckState::Done {
+                root: true,
+                unlocked: true
+            }
+        );
         app.set_checks_blocked(!check_error.is_empty());
         app.set_checks_error(check_error.into());
         app.set_device_ready(ready);
@@ -353,24 +359,15 @@ impl State {
                 info: true,
                 ..Default::default()
             },
-            CheckLine {
-                name: "Installer backend".into(),
-                value: "Not connected".into(),
-                help: "Continuing shows the planned pipeline. Downloading and installing are not implemented yet.".into(),
-                ..Default::default()
-            },
         ])));
         app.set_checks_ok(ready);
         app.set_checks_busy(busy);
-        app.set_install_stages(ModelRc::new(VecModel::from(install::as_check_lines(
-            install::stages(selected.and_then(|d| d.headset())),
-        ))));
     }
 }
 
 pub fn live_copy(ui: &Main) {
     let strings = ui.global::<T>();
-    strings.set_welcome_text("Connect your Quest 3 or Quest 3S to check its ADB connection. This app cannot install SteamOS yet; see quest3/ for the working installer.".into());
+    strings.set_welcome_text("Connect your headset to back up Quest OS or try SteamOS on a Quest 3. Quest 3S backup is experimental.".into());
     strings.set_start("Connect headset".into());
     strings.set_already("View headset".into());
 }
@@ -379,7 +376,7 @@ pub fn live_copy(ui: &Main) {
 pub fn initialize(ui: &Main) {
     let app = ui.global::<App>();
     app.set_live(true);
-    app.set_version(concat!(env!("APP_VERSION"), " · device detection").into());
+    app.set_version(env!("APP_VERSION").into());
     app.set_known(false);
     app.set_battery("".into());
     app.set_storage("".into());
@@ -387,6 +384,14 @@ pub fn initialize(ui: &Main) {
     app.set_backup_count("".into());
     app.set_saves_count("".into());
     app.set_backup_dir("".into());
+    if let Some(home) = std::env::home_dir() {
+        app.set_backup_dir(
+            home.join("Documents/Quest3-SteamOS/Backups")
+                .to_string_lossy()
+                .as_ref()
+                .into(),
+        );
+    }
     app.set_backup_size("".into());
     app.set_backup_time("".into());
     app.set_steamos_size("".into());
@@ -406,22 +411,19 @@ pub fn initialize(ui: &Main) {
 pub fn allowed_page(page: Page) -> bool {
     matches!(
         page,
-        Page::Welcome
-            | Page::Connect
-            | Page::Choose
-            | Page::Checks
-            | Page::Installing
-            | Page::Headset
-            | Page::Help
+        Page::Welcome | Page::Connect | Page::Choose | Page::Checks | Page::Headset | Page::Help
     )
 }
 
 pub fn go(ui: &Main, page: Page) {
+    if ui.global::<App>().get_at_work() {
+        return;
+    }
     if allowed_page(page) {
         gui::show(ui, page);
     } else {
         ui.global::<App>()
-            .set_flash("Installation and device management are not connected yet.".into());
+            .set_flash("This action is unavailable in live mode.".into());
     }
 }
 
@@ -430,6 +432,13 @@ pub fn start(ui: &Main, config: adb::Config) -> Monitor {
     let (requests, commands) = mpsc::channel();
     let (updates, results) = mpsc::sync_channel(1);
     let (check_updates, check_results) = mpsc::channel();
+    let controller = Rc::new(RefCell::new(crate::parts::Controller::default()));
+    controller.borrow_mut().adb = config
+        .launchers
+        .first()
+        .filter(|p| p.is_absolute())
+        .cloned();
+    let live = controller.clone();
     let server = config.server;
     std::thread::spawn(move || {
         let mut scanner = adb::Scanner::new(config);
@@ -486,6 +495,7 @@ pub fn start(ui: &Main, config: adb::Config) -> Monitor {
                 for (request, result) in check_results.try_iter() {
                     state.finish_check(&ui, &request, result);
                 }
+                live.borrow_mut().poll(&ui);
             }
         },
     );
@@ -500,18 +510,23 @@ pub fn start(ui: &Main, config: adb::Config) -> Monitor {
     let weak = ui.as_weak();
     let shared = state.clone();
     let checks = requests.clone();
+    let next = controller.clone();
     app.on_next(move || {
         if let Some(ui) = weak.upgrade() {
+            let previous = gui::current(&ui);
             if let Some(request) = shared.borrow_mut().next(&ui) {
                 let _ = checks.send(Request::Check(request));
             }
-            if gui::current(&ui) == Page::Installing {
-                crate::parts::fetch(&ui);
+            if previous == Page::Checks && gui::current(&ui) == Page::Installing {
+                if let Some(device) = shared.borrow().selected_device() {
+                    next.borrow_mut().connect(&ui, device.serial.clone());
+                }
             }
         }
     });
     let weak = ui.as_weak();
     let refresh = requests.clone();
+    let selection = state.clone();
     app.on_check_again(move || {
         if let Some(ui) = weak.upgrade() {
             if gui::current(&ui) == Page::Checks {
@@ -525,24 +540,32 @@ pub fn start(ui: &Main, config: adb::Config) -> Monitor {
         }
     });
     let weak = ui.as_weak();
-    app.on_open_quest3_installer(move || {
+    let jobs = controller.clone();
+    app.on_backend_action(move |name| {
         if let Some(ui) = weak.upgrade() {
-            if crate::parts::busy() {
-                ui.global::<App>().set_flash("Still downloading this release's files. Open the installer when that is done.".into());
-                return;
+            if gui::current(&ui) == Page::Installing {
+                if let Some(device) = selection.borrow().selected_device() {
+                    jobs.borrow_mut().action(&ui, &device.serial, &name);
+                }
             }
-            ui.global::<App>().set_flash("Opening the installer…".into());
         }
-        let weak = weak.clone();
-        std::thread::spawn(move || {
-            let text = match crate::launch::open_quest3_installer() {
-                Ok(()) => "The installer is open in its own window. Press Prepare there, then Back up Quest OS.".to_string(),
-                Err(error) => error,
-            };
-            let _ = weak.upgrade_in_event_loop(move |ui| {
-                ui.global::<App>().set_flash(text.into());
-            });
-        });
+    });
+    let weak = ui.as_weak();
+    app.on_backend_answer(move |accepted| {
+        if let Some(ui) = weak.upgrade() {
+            controller.borrow_mut().respond(&ui, accepted);
+        }
+    });
+    let weak = ui.as_weak();
+    ui.window().on_close_requested(move || {
+        if weak
+            .upgrade()
+            .is_some_and(|ui| ui.global::<App>().get_locked_open())
+        {
+            slint::CloseRequestResponse::KeepWindowShown
+        } else {
+            slint::CloseRequestResponse::HideWindow
+        }
     });
     Monitor {
         _timer: timer,

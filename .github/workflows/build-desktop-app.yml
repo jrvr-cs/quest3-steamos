@@ -1,0 +1,78 @@
+name: build-desktop-app
+
+on:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      release:
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  bundle:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            artifact: Quest3-SteamOS-Linux-x86_64
+            file: app/dist/Quest3-SteamOS-x86_64.AppImage
+          - os: windows-latest
+            artifact: Quest3-SteamOS-Windows-x86_64
+            file: app/dist/quest3-steamos-app.exe
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Match the app's download tag to the draft release
+        if: inputs.release != ''
+        shell: bash
+        env:
+          RELEASE: ${{ inputs.release }}
+        run: |
+          if [[ ! "$RELEASE" =~ ^v[0-9][A-Za-z0-9._-]*$ || "$RELEASE" == *-dirty ]]; then
+            echo "Expected a version tag such as v0.2.0" >&2
+            exit 1
+          fi
+          # build.rs reads exact tags. A new draft has no remote tag yet.
+          if ! git show-ref --verify --quiet "refs/tags/$RELEASE"; then
+            git tag "$RELEASE" HEAD
+          fi
+          if [[ "$(git describe --tags --exact-match --match 'v[0-9]*' --dirty)" != "$RELEASE" ]]; then
+            echo "Build the clean commit tagged $RELEASE, with no competing version tag." >&2
+            exit 1
+          fi
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfontconfig1-dev pkg-config
+      - run: rustup update stable
+      - name: Test installer and backend
+        working-directory: quest3
+        run: python -B -m unittest test_backend test_installer test_probe test_image test_download_parts
+      - name: Build and check the standalone app
+        shell: bash
+        env:
+          RUSTUP_TOOLCHAIN: stable
+          PYTHON: python
+        run: bash app/build.sh
+      - name: Check the SteamOS download before drafting a release
+        if: runner.os == 'Windows' && inputs.release != ''
+        shell: bash
+        timeout-minutes: 10
+        run: .build/app-python-win/Scripts/python.exe -B quest3/selftest.py --valve
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.file }}
+          if-no-files-found: error
+          compression-level: 0

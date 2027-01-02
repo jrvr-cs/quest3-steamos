@@ -57,14 +57,10 @@ export global App {
     in property <bool> checks-ok;
     in property <bool> checks-busy;      // nothing is wrong so far, something is still being looked at
 
-    // --- the planned install pipeline (src/install.rs): stages shown before
-    // anything is downloaded or written; their "value" stays "Not started".
-    in property <[CheckLine]> install-stages;
-
     // --- the backup
     in property <string> backup-size;
     in property <string> backup-time;
-    in property <string> backup-dir;
+    in-out property <string> backup-dir;
     in property <string> backup-room;    // "5 GB free, 14 GB needed", "" when it fits
     in property <bool> backup-made;
     in property <string> local;  // the version built on this PC, "" without one
@@ -224,9 +220,19 @@ export global App {
     callback pick-device(int);
     callback open-queststack();
     callback check-again();
-    // Hands off to this project's existing quest3/installer.py in its own
-    // window; this app does not drive its steps itself. Quest 3 only.
-    callback open-quest3-installer();
+    // Live setup actions and the current backend confirmation.
+    callback backend-action(string);
+    callback backend-answer(bool);
+    in property <bool> can-download;
+    in property <bool> can-prepare;
+    in property <bool> can-backup;
+    in property <bool> can-boot;
+    in property <bool> can-stop;
+    in property <bool> session-running;
+    in property <string> setup-model;
+    in property <string> setup-status;
+    in property <bool> setup-error;
+    in property <string> setup-question;
     callback do-backup();
     callback no-backup();
     callback use-backup();

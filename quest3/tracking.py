@@ -11,11 +11,11 @@ import sys
 import tarfile
 
 import probe
-from paths import settings_in_memory
+from paths import DATA, settings_in_memory
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "quest3s"))
-TARGET = HERE / "tracking"
+TARGET = DATA / "tracking"
 FOLDERS = ["/system/bin", "/system/lib64", "/system/etc", "/system_ext/bin", "/system_ext/lib64", "/system_ext/etc", "/vendor/bin", "/vendor/lib64", "/vendor/etc", "/vendor/dsp",
            "/vendor/lib/rfsa", "/odm/bin", "/odm/lib64", "/odm/etc", "/product/etc"]
 SINGLE = ["/system/build.prop", "/vendor/build.prop"]
@@ -23,7 +23,7 @@ APEX = ["com.android.runtime", "com.android.vndk.v34", "com.android.art", "com.a
 ALSO = ["libdtofcameratal.so", "libsyncboss.so", "libtrackingengines.so"]
 PERSIST = re.compile(r"calibration/(online/)?[\w.-]+\.(json|bin|txt)|pulsar/pulsar_host_address\.bin|IPD_(MIN|MID|MAX)(_ADC)?")
 FIRMWARE = re.compile(r"(cdsp|evass|CAMERA_ICP)\.(mdt|mbn|elf|b\d\d)|cdsp[a-z]+\.jsn|vpu33_4v\.mbn")
-SOUND = HERE / "sound"
+SOUND = DATA / "sound"
 PLAYER = HERE / "prebuilt" / "sound" / "q3sound"
 CHIPS = re.compile(FIRMWARE.pattern + r"|adsp\w*\.(mdt|mbn|elf|b\d\d|jsn)|battmgr\.jsn")
 HELPERS = HERE / "prebuilt" / "tracking"

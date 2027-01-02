@@ -5,18 +5,25 @@ on:
     inputs:
       release:
         description: "Name of a release to prepare as a draft, the tag the app is built from, for example v0.2.0 (empty: only build and test)"
+        type: string
         default: ""
 
 permissions:
-  contents: write
+  contents: read
   actions: read
 
 jobs:
+  desktop:
+    uses: ./.github/workflows/build-desktop-app.yml
+    with:
+      release: ${{ inputs.release }}
+
   parts:
     runs-on: ubuntu-latest
     if: inputs.release != ''
     env:
       GH_TOKEN: ${{ github.token }}
+      RELEASE: ${{ inputs.release }}
     steps:
       - name: The newest kernels, graphics driver and gamescope layer
         shell: bash
@@ -32,7 +39,7 @@ jobs:
           cp got/q3s-gamescope-layer/libVkLayer_FROG_gamescope_wsi_aarch64-Quest3S.so parts/
           python3 - <<'PY'
           import hashlib, json, os, pathlib
-          address = f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/${{ inputs.release }}"
+          address = f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/{os.environ['RELEASE']}"
           parts = pathlib.Path("parts")
           names = sorted(path.name for path in parts.iterdir())
           for headset in ("Quest3", "Quest3S"):
@@ -47,55 +54,23 @@ jobs:
           name: parts
           path: parts
 
-  windows:
-    runs-on: windows-latest
-    needs: parts
-    if: ${{ !cancelled() && (needs.parts.result == 'success' || needs.parts.result == 'skipped') }}
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
-      - run: python -m pip install pyinstaller==6.16.0 pillow zstandard
-      - uses: actions/download-artifact@v4
-        if: inputs.release != ''
-        with:
-          name: parts
-          path: parts
-      - name: Which kernel and driver this version downloads
-        if: inputs.release != ''
-        shell: bash
-        run: cp parts/parts-Quest3.json quest3/parts.json
-      - name: Tests
-        shell: bash
-        run: for name in installer probe image; do python -B quest3/test_$name.py || exit 1; done
-      - name: One program
-        run: python -B quest3/pack_installer.py dist
-      - name: It starts, and Valve's server gives SteamOS
-        shell: bash
-        run: |
-          mkdir try && cp dist/Quest3-SteamOS.exe try/ && cd try
-          timeout 600 ./Quest3-SteamOS.exe --test --valve || true
-          cat selftest.txt
-          grep -qx fine selftest.txt
-          ls -la . Quest3-SteamOS
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Quest3-SteamOS
-          path: dist/Quest3-SteamOS.exe
-          if-no-files-found: error
-
   draft:
     runs-on: ubuntu-latest
-    needs: [parts, windows]
+    needs: [parts, desktop]
+    if: inputs.release != ''
+    permissions:
+      contents: write
+      actions: read
     env:
       GH_TOKEN: ${{ github.token }}
+      RELEASE: ${{ inputs.release }}
     steps:
       - uses: actions/download-artifact@v4
-      - name: A draft that only the repository's owner sees
+      - name: Create a draft with both standalone apps and model downloads
         shell: bash
         run: |
-          gh release create "${{ inputs.release }}" -R "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" --title "SteamOS for Quest 3, ${{ inputs.release }}" \
-            --notes "Quest3-SteamOS.exe starts SteamOS from the headset's memory. It writes nothing to the headset. Needs an unlocked bootloader. The other files are downloaded by the program." \
-            Quest3-SteamOS/Quest3-SteamOS.exe parts/*
+          gh release create "$RELEASE" -R "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" --title "Quest3-SteamOS $RELEASE" \
+            --notes "Download the Windows EXE or Linux AppImage. Both include Python, ADB and fastboot. On Linux, make the AppImage executable. Setup downloads the files for your headset. Quest 3 supports SteamOS RAM boot and backup. Quest 3S backup is experimental. This app cannot restore backups or install SteamOS permanently." \
+            Quest3-SteamOS-Windows-x86_64/quest3-steamos-app.exe \
+            Quest3-SteamOS-Linux-x86_64/Quest3-SteamOS-x86_64.AppImage \
+            parts/*

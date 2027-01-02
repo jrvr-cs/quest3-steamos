@@ -3406,11 +3406,14 @@ checksum = "9d5207175643fe365c695fd1305b42d6092df342c55a9e9468fed7f65b6ad54f"
 name = "quest3-steamos-app"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "i-slint-backend-testing",
  "image",
  "serde_json",
  "slint",
  "slint-build",
+ "tar",
+ "tempfile",
 ]
 
 [[package]]

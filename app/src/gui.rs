@@ -1,6 +1,6 @@
 //! Shared UI controller. Live connection callbacks are supplied by connection.rs.
 use crate::{
-    adb, install, lang,
+    lang,
     ui::{App, CheckLine, Choice, Device, Headset, Look, Main, Pad, Page, Part, Stop, Theme},
 };
 use slint::winit_030::WinitWindowAccessor;
@@ -145,9 +145,6 @@ pub fn create(initial: Page) -> Result<Main, slint::PlatformError> {
         },
     ]));
     app.set_checks_ok(false);
-    app.set_install_stages(model(install::as_check_lines(install::stages(Some(
-        adb::Kind::Quest3S,
-    )))));
     app.set_backup_dir("Example backup folder".into());
     app.set_backup_size("12 GB · sample".into());
     app.set_backup_time("8 minutes · sample".into());
@@ -224,6 +221,14 @@ pub fn create(initial: Page) -> Result<Main, slint::PlatformError> {
 fn action(ui: &Main, name: &str, value: i32) {
     let app = ui.global::<App>();
     if app.get_live() {
+        if app.get_at_work()
+            && matches!(
+                name,
+                "back" | "start" | "already" | "reinstall" | "close" | "see-first-start"
+            )
+        {
+            return;
+        }
         match name {
             "start" | "reinstall" => {
                 show(ui, Page::Connect);
@@ -251,7 +256,7 @@ fn action(ui: &Main, name: &str, value: i32) {
             "set-look" | "set-language" | "settings-closed" | "open-licences" | "minimise"
             | "maximise" | "close" | "drag" | "resize" => {}
             _ => {
-                app.set_flash("Installation and device management are not connected yet.".into());
+                app.set_flash("This action is unavailable in live mode.".into());
                 return;
             }
         }
@@ -515,12 +520,6 @@ fn bind(ui: &Main) {
     app.on_check_again(move || {
         if let Some(ui) = weak.upgrade() {
             action(&ui, "check-again", 0);
-        }
-    });
-    let weak = ui.as_weak();
-    app.on_open_quest3_installer(move || {
-        if let Some(ui) = weak.upgrade() {
-            action(&ui, "open-quest3-installer", 0);
         }
     });
     let weak = ui.as_weak();
