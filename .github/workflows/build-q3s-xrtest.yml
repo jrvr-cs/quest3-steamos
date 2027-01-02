@@ -1,0 +1,31 @@
+name: build-q3s-xrtest
+
+# hello_xr, Khronos' OpenXR sample, for ARM64 Linux: a 3D program that draws both eyes, to test SteamVR without a Steam account.
+# Only for testing: it is in no image.
+
+on:
+  workflow_dispatch:
+  # a workflow that is not on the default branch yet can only be started by a push
+  push:
+    branches: ['3S']
+    paths: ['.github/workflows/build-q3s-xrtest.yml']
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - name: Build
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends glslang-tools libvulkan-dev libgl-dev libx11-dev libx11-xcb-dev libxcb-dri2-0-dev \
+            libxcb-glx0-dev libxcb-icccm4-dev libxcb-keysyms1-dev libxcb-randr0-dev libxrandr-dev libxxf86vm-dev libwayland-dev wayland-protocols
+          git clone -q --depth 1 -b release-1.1.49 https://github.com/KhronosGroup/OpenXR-SDK-Source src
+          cmake -S src -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_API_LAYERS=OFF -DBUILD_CONFORMANCE_TESTS=OFF -DDYNAMIC_LOADER=OFF
+          cmake --build build --target hello_xr -j4
+          cp build/src/tests/hello_xr/hello_xr . && strip hello_xr && ldd hello_xr && sha256sum hello_xr
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: q3s-hello_xr
+          path: hello_xr

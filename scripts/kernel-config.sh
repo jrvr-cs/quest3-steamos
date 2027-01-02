@@ -1,7 +1,7 @@
 #!/bin/bash
 # Make this port's kernel .config (needs $MAKEVARS and clang on PATH). Run inside the kernel source tree:
 #   bash <repo>/scripts/kernel-config.sh <repo> [extra fragment ...]
-# BASE_CONFIG=<file>: the config to start from, config/quest3-kernel.config.
+# BASE_CONFIG=<file>: the config to start from, config/quest3-kernel.config or config/quest3s-kernel.config.
 # Extra fragments (same format) are applied after the port's own, e.g. by the kexec kernel build.
 set -euo pipefail
 R="$1"; shift

@@ -1,6 +1,25 @@
 #!/usr/bin/env python3
-"""Parts of the start image that come from the port: its programs, scripts and menu with their q3s names. quest3/image.py puts them together."""
-import gzip, io, os, re, sys, tarfile, zlib
+"""Make the Quest 3S RAM test image: 3S kernel + this port's Alpine ramdisk + quest3s/init-ramtest.
+
+usage: pack_ramtest.py --stock boot.img --base boot_steamos_desk204_phaseb4_caps_mmu.img --out boot_q3s_ramtest.img
+                       [--kernel Image --modules q3smodules.tar.gz] [--firmware <vendor/firmware>] [--add files.tar.gz]...
+                       [--steamos q3nbd --base boot_steamos_usb.img [--storage look|copy|run]]
+
+quest3/image.py makes the Quest 3's image and uses the same parts from here.
+
+For `fastboot boot` only, never flash it (but see --storage run). The drivers come from the vendor_boot partition on the headset, so
+--stock has to be the boot image of the firmware that is installed. With --kernel and --modules (both from one run of
+build-quest3s-kernel.yml) our own kernel and drivers take the place of the stock ones.
+--steamos makes the image that starts SteamOS from the PC (tools/q3s_serve.py). It takes the compiled quest3s/q3nbd.c, and
+--base is then the port's USB image, whose whole ramdisk is used. Everything the port calls q2 is called q3s there (rename()).
+--storage is for SteamOS on the headset's own storage (quest3s/storage.sh). look: only reads it. copy: ERASES Quest OS's apps and
+data and puts SteamOS's disk there. run: starts that one, without a PC; storage.sh can write this image to the boot partition.
+--firmware adds the GPU's files from the stock vendor partition, --add unpacks an archive (q3sgputest.tar.gz) over the root.
+"""
+import argparse, glob, gzip, io, os, re, struct, sys, tarfile, zlib
+
+PAGE = 4096
+up = lambda n: (n + PAGE - 1) // PAGE * PAGE
 
 # Names that stay q2, because a compiled program or a file changed on the disk earlier has them (docs/Quest3S-Drivers.md).
 KEEP = rb"""
@@ -76,14 +95,25 @@ def cpio(x):
         i += (size + 3) // 4 * 4
 
 
+def alpine(base):
+    """The ramdisk of the Quest 2 base image: its first archive (Alpine) and the ones after it (the port's tools)."""
+    assert base[:8] == b"ANDROID!" and struct.unpack_from("<I", base, 40)[0] == 2, "--base: not the Quest 2 base image"
+    ksz, rsz = struct.unpack_from("<I", base, 8)[0], struct.unpack_from("<I", base, 16)[0]
+    rd = base[PAGE + up(ksz):][:rsz]
+    z = zlib.decompressobj(31)
+    assert z.decompress(rd)[:6] == b"070701", "--base: ramdisk is not a cpio archive"
+    return rd[:len(rd) - len(z.unused_data)], z.unused_data
+
+
 def tools(archives):
     """The port's tools with their 3S names. A later archive replaces files of the ones before it. Names inside its .tar.gz files stay."""
     out = {}
     while archives := archives.lstrip(b"\0"):
         z = zlib.decompressobj(31)
         for name, data, mode in cpio(z.decompress(archives)):
-            out[rename(b"/" + name.encode())[1:].decode()] = data if b"\0" in data else rename(data), mode
+            out[rename(b"/" + name.encode())[1:].decode()] = driver(data) if name.endswith("/driver_q2hmd.so") else data if b"\0" in data else rename(data), mode
         archives = z.unused_data
+    out.pop("init", None)   # an older one of the port
     return [(n, *f) for n, f in out.items()]
 
 
@@ -96,6 +126,12 @@ def built(image, modules):
     odd = [n for n, d, _ in ko if b"vermagic=" + ver + b" " not in d]
     assert ko and not odd, f"--modules: not built for {ver.decode()}: {odd[:5]}"
     return kernel, ko
+
+
+def gpu_firmware(d):
+    fw = sorted(glob.glob(os.path.join(d, "a740v3_*")) + glob.glob(os.path.join(d, "gmu_gen70200.bin")))
+    assert len(fw) >= 6, "--firmware: the Adreno 740v3 files are not there"
+    return [("lib/firmware", b"", 0o40755)] + [("lib/firmware/" + os.path.basename(f), open(f, "rb").read(), 0o100644) for f in fw]
 
 
 def unpacked(path):
@@ -111,6 +147,11 @@ def unpacked(path):
             elif m.isfile() or m.islnk():
                 out.append((n, t.extractfile(m).read(), 0o100000 | m.mode))
     return out
+
+
+# --base is an old release of the port. These are the repository's, as in the Quest 2's images (repack-init.yml).
+CURRENT = {"usr/share/q3svr/driver_q2hmd.so": "driver_q2hmd.so", "usr/share/q3svr/libq2vrdisplay.so": "libq2vrdisplay.so",
+           "usr/share/q3sgpu.tar.gz": "q2gpu.tar.gz", "usr/share/q3sgpu-android.tar.gz": "q2gpu-android.tar.gz"}
 
 
 def apps():
@@ -140,3 +181,70 @@ def steamos(q3nbd):
             ("etc/q3s-check", text(here, "check.py"), 0o100755), ("etc/q3s-adb", text(here, "adb.sh"), 0o100755), ("etc/q3s-wear", text(here, "wear.py"), 0o100755),
             ("usr/share/q3svr/q3sapps.tar.gz", apps(), 0o100644), ("init.q3s", rename(text(port, "src", "init", "init")), 0o100755),
             ("usr/share/q3sgpu.tar.gz", open(os.path.join(port, "prebuilt", "q2gpu.tar.gz"), "rb").read(), 0o100644)]
+
+
+def steamos_quest3s(q3nbd):
+    here = os.path.dirname(os.path.abspath(__file__))
+    port = os.path.join(here, "..", "image", "prebuilt")
+    text = lambda f: open(os.path.join(here, f), "rb").read().replace(b"\r\n", b"\n")
+    return steamos(q3nbd) + [("lib/modules/modules.load.late", text("modules.load.late"), 0o100644),
+            ("etc/q3s-sound", text("sound.sh"), 0o100755), ("etc/q3s-hardware", text("hardware.sh"), 0o100755), ("etc/q3s-storage", text("storage.sh"), 0o100755),
+            *((n, driver(d) if n.endswith("/driver_q2hmd.so") else d, 0o100644) for n, d in ((n, open(os.path.join(port, f), "rb").read()) for n, f in CURRENT.items()))]
+
+
+def pack(stock, base, init, kernel=None, extra=(), os_=False, storage=None):
+    assert stock[:8] == b"ANDROID!" and struct.unpack_from("<I", stock, 40)[0] == 4, "--stock: not a header v4 boot image"
+    ksz = struct.unpack_from("<I", stock, 8)[0]
+    kernel = kernel or stock[PAGE:PAGE + ksz]
+    assert kernel[56:60] == b"ARMd", "no arm64 kernel in it"
+    # The bootloader puts this right behind vendor_boot's LZ4 ramdisk, and the kernel reads on into it as if it were the
+    # next LZ4 block. A zero length ends that stream; the kernel then skips the zeros and finds the gzip archives.
+    # Files with the same name replace the ones from vendor_boot, so our drivers go where the stock ones are.
+    linux, port = alpine(base)
+    files = {n: (d, m) for n, d, m in [("init", init, 0o100755), *(tools(port) if os_ else ()), *extra]}
+    files = b"".join(newc(n, d, m, 0x7001 + i) for i, (n, (d, m)) in enumerate(files.items()))
+    files += newc("TRAILER!!!", b"", 0, 0)
+    if storage:   # with gzip it is bigger than the partition
+        import zstandard
+        files = zstandard.ZstdCompressor(level=19, threads=-1).compress(files)
+    else:
+        files = gzip.compress(files, 6, mtime=0)
+    rd = b"\0" * 4 + linux + files
+    hdr = bytearray(stock[:PAGE])
+    struct.pack_into("<II", hdr, 8, len(kernel), len(rd))
+    # q3s_gpudcvs=1: the GPU picks its speed (that crashed a Quest 2)
+    # q3s_mon=75: the desktop is 2 x 37 degrees wide
+    cmd = b"panic=10 loglevel=7" + (b" printk.devkmsg=on systemd.log_target=kmsg q3s_rootdev=nbd0 q3s_gpudcvs=1 q3s_mon=75" if os_ else b"")
+    if storage:
+        cmd = (cmd.replace(b"nbd0", b"userdata") if storage == "run" else cmd) + b" q3s_storage=" + storage.encode()
+    hdr[44:44 + 1536] = cmd.ljust(1536, b"\0")
+    struct.pack_into("<I", hdr, 1580, 0)   # no boot signature
+    img = bytes(hdr) + kernel.ljust(up(len(kernel)), b"\0") + rd.ljust(up(len(rd)), b"\0")
+    assert storage != "run" or len(img) <= 96 << 20, f"{len(img)} bytes do not fit into the boot partition"
+    return img
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--stock", required=True)
+    ap.add_argument("--base", required=True)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--kernel")
+    ap.add_argument("--modules")
+    ap.add_argument("--firmware")
+    ap.add_argument("--add", action="append", default=[])
+    ap.add_argument("--steamos", metavar="q3nbd")
+    ap.add_argument("--storage", choices=("look", "copy", "run"))
+    a = ap.parse_args()
+    if a.storage and not a.steamos:
+        ap.error("--storage needs --steamos")
+    if bool(a.kernel) != bool(a.modules):
+        ap.error("--kernel and --modules go together")
+    init = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "init-ramtest"), "rb").read().replace(b"\r\n", b"\n")
+    kernel, extra = built(a.kernel, a.modules) if a.kernel else (None, [])
+    extra += (gpu_firmware(a.firmware) if a.firmware else []) + [f for t in a.add for f in unpacked(t)]
+    extra += steamos_quest3s(a.steamos) if a.steamos else []
+    img = pack(open(a.stock, "rb").read(), open(a.base, "rb").read(), init, kernel, extra, bool(a.steamos), a.storage)
+    with open(a.out, "wb") as f:
+        f.write(img)
+    print(f"{a.out}: {len(img)} bytes - RAM only: fastboot boot {a.out}")

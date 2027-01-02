@@ -1,0 +1,139 @@
+name: build-quest3s-kernel
+
+# Quest 3S (panther): Meta's 5.10 kernel with the options SteamOS needs, plus all of its drivers (GPU, display, camera,
+# sound, Wi-Fi, SyncBoss, ...) from the same tree. The stock kernel has no devtmpfs, user or PID namespaces, SysV IPC,
+# file handles or btrfs, so systemd can't start on it.
+# Result: artifact "quest3s-kernel" -> Image, q3smodules.tar.gz (lib/modules/<release>/...)
+
+on:
+  workflow_dispatch:
+  # a workflow that is not on the default branch yet can only be started by a push
+  push:
+    branches: ['3S']
+    paths:
+      - '.github/workflows/build-quest3s-kernel.yml'
+      - 'config/quest3s*'
+      - 'config/steamos.fragment'
+      - 'config/ramonly.fragment'
+      - 'scripts/kernel-config.sh'
+      - 'patches/q3s-*.patch'
+
+concurrency:
+  group: quest3s-kernel-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    env:
+      KERNEL_COMMIT: 2b9ef09509d0c980613a63e176298acbad626796   # oculus-quest3s-kernel-master, build 406924.2300.610
+      MAKEVARS: ARCH=arm64 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_COMPAT=arm-linux-gnueabi- REAL_CC=clang
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL || true
+          df -h /
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            build-essential bc bison flex libssl-dev libelf-dev binutils-aarch64-linux-gnu gcc-aarch64-linux-gnu \
+            git curl cpio rsync kmod device-tree-compiler python3 dwarves
+
+      - name: Fetch Meta Quest 3S kernel source
+        run: |
+          mkdir src && cd src
+          git init -q
+          git remote add origin https://github.com/facebookincubator/oculus-linux-kernel.git
+          git fetch --depth 1 origin "$KERNEL_COMMIT"
+          git checkout -q FETCH_HEAD
+          git log -1 --format='%H %cd %s'
+          # dma-buf sync_file ioctls (v6.0 backport): implicit sync between Turnip/zink, compositors and the display
+          git apply -v ../patches/q3s-*.patch
+
+      - name: Cache AOSP clang
+        id: clangcache
+        uses: actions/cache@v4
+        with:
+          path: toolchain/clang
+          key: clang-r450784e-v1
+
+      - name: Fetch clang r450784e (the version the stock kernel was built with)
+        if: steps.clangcache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p toolchain/clang && cd toolchain
+          curl -fsSL -o clang.tar.gz \
+            "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/master-kernel-build-2022/clang-r450784e.tar.gz"
+          tar -xzf clang.tar.gz -C clang
+          rm clang.tar.gz
+
+      - name: Configure kernel
+        shell: bash
+        working-directory: src
+        run: |
+          export PATH="$GITHUB_WORKSPACE/toolchain/clang/bin:$PATH"
+          BASE_CONFIG=../config/quest3s-kernel.config bash ../scripts/kernel-config.sh .. ../config/quest3s.fragment
+          # without LTO two camera and video functions (3424 bytes at most) are over the stock limit of 2048; stacks are 16 KB
+          ./scripts/config --file .config --set-val FRAME_WARN 4096
+          # Meta's drivers only find their own headers when the output is outside the source tree (and not right below it)
+          mkdir ../out && mv .config ../out/
+          git clean -qfdx   # "make mrproper" stops at the Wi-Fi driver once .config is gone
+          make $MAKEVARS O=../out olddefconfig
+          grep -x CONFIG_FRAME_WARN=4096 ../out/.config
+
+      - name: Build kernel and drivers
+        shell: bash
+        working-directory: src
+        run: |
+          export PATH="$GITHUB_WORKSPACE/toolchain/clang/bin:$PATH"
+          # -k: one run lists every failing file, not just the first
+          set +e
+          make $MAKEVARS O=../out -k -j"$(nproc)" Image modules > ../kernel-build.log 2>&1
+          rc=$?
+          set -e
+          if [ "$rc" != 0 ]; then
+            echo "=================== UNIQUE ERRORS ==================="
+            grep -E "error:|\*\*\* |undefined|No such file" ../kernel-build.log | sort -u | head -80
+            exit 1
+          fi
+          ls -l ../out/arch/arm64/boot/Image
+          make $MAKEVARS O=../out INSTALL_MOD_PATH="$GITHUB_WORKSPACE/modstage" INSTALL_MOD_STRIP=1 modules_install > /dev/null
+          rm -f ../modstage/lib/modules/*/build ../modstage/lib/modules/*/source
+          cp ../out/arch/arm64/boot/Image ..
+          tar -C ../modstage -czf ../q3smodules.tar.gz lib
+          echo "release $(cat ../out/include/config/kernel.release)"; ls -l ../q3smodules.tar.gz
+
+      - name: Every driver the stock system loads is there
+        shell: bash
+        run: |
+          { find modstage -name '*.ko' -printf '%f\n' | sed 's/\.ko$//'
+            sed 's#.*/##; s/\.ko$//' out/modules.builtin; } | tr - _ | sort -u > built.txt
+          comm -13 built.txt <(sort -u config/quest3s-modules.txt) > missing.txt
+          echo "$(wc -l < config/quest3s-modules.txt) wanted, $(wc -l < missing.txt) missing"; cat missing.txt
+          for m in msm_drm msm_kgsl syncboss_spi dwc3_msm ufs_qcom cnss2 wlan; do
+            ! grep -qx "$m" missing.txt || { echo "$m is required"; exit 1; }
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quest3s-kernel
+          path: |
+            Image
+            q3smodules.tar.gz
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: build-debug-quest3s
+          path: |
+            out/.config
+            out/System.map
+            kernel-build.log
+            missing.txt
+          include-hidden-files: true   # .config
+          if-no-files-found: ignore

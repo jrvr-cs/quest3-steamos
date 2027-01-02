@@ -1,11 +1,90 @@
 #!/usr/bin/env python3
-"""The parts of the start image that come from quest3s, the scripts of the port with their q3s names, and the PC's side of the cable."""
+"""Quest 3S RAM test image: the packer writes a boot image that reads back right, and the driver loop in
+quest3s/init-ramtest loads a list that is out of order and stops when a driver can't load. The port's names become 3S names.
+usage: test_quest3s.py [modules.load modules.dep [vendor_boot.img boot_q3s_ramtest.img]]
+With files of a firmware it also checks the real driver list and the ramdisk as the bootloader joins it."""
 import gzip, io, math, os, re, socket, struct, subprocess, sys, tarfile, tempfile, threading, zlib
 
 R = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(R, "quest3s"))
 import pack_ramtest as p
 import q3s_serve
+
+
+INIT = open(os.path.join(R, "quest3s", "init-ramtest"), encoding="utf-8").read()
+
+
+def unpack(d):
+    """The archive at the start of d (gzip, or zstd in the --storage images), and what follows it."""
+    if d[:4] == b"\x28\xb5\x2f\xfd":
+        import zstandard
+        z = zstandard.ZstdDecompressor().decompressobj()
+    else:
+        z = zlib.decompressobj(31)
+    return z.decompress(d), z.unused_data
+
+
+def archives(d):
+    """Walk joined ramdisks as init/initramfs.c and lib/decompress_unlz4.c (5.10) do; returns the kinds it finds."""
+    out, i = [], 0
+    while i < len(d):
+        if d[i] == 0:
+            i += 1
+        elif d[i:i + 4] == b"\x02\x21\x4c\x18":
+            out.append("lz4"); i += 4
+            while len(d) - i >= 4:
+                n = struct.unpack_from("<I", d, i)[0]
+                if n == 0:
+                    break
+                i += 4
+                if n != 0x184C2102:
+                    assert n <= 0x810000 and i + n <= len(d), f"LZ4 block of {n} bytes at {i}: the kernel stops here"
+                    i += n
+                    if i == len(d):
+                        break
+        elif d[i:i + 2] == b"\x1f\x8b" or d[i:i + 4] == b"\x28\xb5\x2f\xfd":
+            x, rest = unpack(d[i:]); i = len(d) - len(rest)
+            out.append("init" if b"\0init\0" in x[100:120] or x[110:115] == b"init\0" else "gzip")
+        else:
+            raise AssertionError(f"no archive at {i}")
+    return out
+
+
+def test_pack():
+    kernel = b"\0" * 56 + b"ARMd" + os.urandom(5000)
+    stock = bytearray(4096); stock[:8] = b"ANDROID!"
+    struct.pack_into("<II", stock, 8, len(kernel), 777); struct.pack_into("<I", stock, 40, 4)
+    first = gzip.compress(p.newc("bin/x", b"abc", 0o100755, 1) + p.newc("TRAILER!!!", b"", 0, 0), mtime=0)
+    rd = first + gzip.compress(b"quest 2 tools")
+    base = bytearray(4096); base[:8] = b"ANDROID!"
+    struct.pack_into("<I", base, 8, 10); struct.pack_into("<I", base, 16, len(rd)); struct.pack_into("<I", base, 40, 2)
+    img = p.pack(bytes(stock) + kernel.ljust(p.up(len(kernel)), b"\0"), bytes(base) + b"k".ljust(4096, b"\0") + rd, b"#!/bin/sh\n")
+    ksz, rsz = struct.unpack_from("<II", img, 8)
+    assert img[4096:4096 + ksz] == kernel
+    r = img[4096 + p.up(ksz):][:rsz]
+    lz4 = b"\x02\x21\x4c\x18" + struct.pack("<I", 8) + b"x" * 4 + b"\0" * 4   # ends in zeros that belong to the block
+    assert archives(lz4 + r) == ["lz4", "gzip", "init"]
+    try: archives(lz4 + r.lstrip(b"\0"))
+    except AssertionError: pass
+    else: raise AssertionError("gzip straight behind LZ4 has to fail, as on the headset")
+    r = r.lstrip(b"\0")
+    assert r.startswith(first) and b"quest 2 tools" not in gzip.decompress(r)
+    ours = zlib.decompress(r[len(first):], 31)
+    assert ours[:6] == b"070701" and b"init\0" in ours and b"#!/bin/sh\n" in ours and b"TRAILER!!!" in ours
+    own = kernel[:60] + b"Linux version 5.10-x (me)" + b"\0" * 9000
+    img = p.pack(bytes(stock) + kernel.ljust(p.up(len(kernel)), b"\0"), bytes(base) + b"k".ljust(4096, b"\0") + rd, b"i", own, [("lib/modules/a.ko", b"AAA", 0o100644)])
+    ksz, rsz = struct.unpack_from("<II", img, 8)
+    assert img[4096:4096 + ksz] == own and files(img) == {"init": b"i", "lib/modules/a.ko": b"AAA"}
+
+
+def files(img):
+    """The files of the image's last ramdisk archive."""
+    ksz, rsz = struct.unpack_from("<II", img, 8)
+    d = img[4096 + p.up(ksz):][:rsz].lstrip(b"\0")
+    while d:
+        x, d = unpack(d)
+        d = d.lstrip(b"\0")
+    return {n: data for n, data, _ in p.cpio(x)}
 
 
 def test_built():
@@ -59,6 +138,24 @@ def test_apps():
     for u in re.search(rb"for u in (q3s-panel[^;]*);", init)[1].split(): assert b"q3sapps/" + u in [n.encode() for n in a], u
 
 
+def test_bluetooth():
+    """quest3s/hardware.sh: a command the chip does not answer ends the attach program with an error, so that systemd starts both again."""
+    s = open(R + "/quest3s/hardware.sh", encoding="utf-8").read().replace("\r\n", "\n")
+    end = s[s.index("bt 0; sleep 1\n"):].replace("/usr/bin/q3sbtattach /dev/ttyHS0 8", "sh -c 'echo $$ > pid; exec sleep 25'")
+    assert "exec sleep 25" in end and "pkill -KILL -x q3sbtattach" in end
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:   # somebody else ends it: it stays off
+        r = subprocess.run(["sh", "-c", "bt() { :; }; pkill() { :; }; dmesg() { :; }; { sleep 2; kill $(cat pid); } &\n" + end], cwd=d, timeout=20)
+        assert r.returncode == 0, r
+    for line, ends in ("Bluetooth: hci0: command 0x1003 tx timeout", True), ("Bluetooth: hci0: QCA setup on UART is completed", False):
+        fake = 'bt() { :; }; pkill() { kill -9 $(cat pid); }; dmesg() { sleep 1; echo "[ 9.1] %s"; sleep 1; echo "[ 9.2] more"; }\n' % line
+        if not ends: fake = fake.replace("kill -9 $(cat pid)", "echo ended >> killed").replace("sleep 1; echo \"[ 9.2]", "sleep 60; echo \"[ 9.2]")
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+            r = subprocess.Popen(["sh", "-c", fake + end], cwd=d, stdout=subprocess.PIPE, text=True)
+            try: out = r.communicate(timeout=12)[0]
+            except subprocess.TimeoutExpired: out = None; r.kill()
+            assert (r.returncode == 1 and "starting it again" in out) if ends else (out is None and not os.path.exists(d + "/killed")), (line, out, r.returncode)
+
+
 def test_wear():
     """quest3s/wear.py: picking the headset up ends its sleep; a tap on the power button while it is worn, a nudge and a slow drift do not.
     A held menu button recenters once, and putting the headset on does, once after each start of the tracking."""
@@ -88,6 +185,38 @@ def test_wear():
     assert center([(20, 0, 1, worn, 0), (1, 1, 1, worn, 0), (20, 0, 1, worn, 0), (5, 1, 1, worn, 0)]) == [30, 421], "held once, not at a tap"
     event = lambda *a: struct.pack("<qqHHi", 0, 0, *a)
     assert wear.presses(event(1, 115, 1) + event(0, 0, 0) + event(1, 227, 1)) and not wear.presses(event(1, 227, 0) + event(1, 115, 1)) and not wear.presses(b"")
+
+
+def test_accept():
+    """quest3s/accept.py: a right copy of the known movement passes, a swapped axis, a wrong sign and a jump do not."""
+    import accept as a, contextlib
+    base = (a.matrix((0, 1, 0), .7), [1., 1.5, -2.])
+    for t in (.2, 4.1, 13.3, 22.9):   # speed and turn rate are those of the movement
+        (r, x, v, w, local), (r2, x2, *_) = a.path(t, base), a.path(t + 1e-5, base)
+        m = a.mul(r2, a.back(r))
+        assert a.apart([(q - p) / 1e-5 for p, q in zip(x, x2)], v) < 1e-2 and a.apart([(m[2][1] - m[1][2]) / 2e-5, (m[0][2] - m[2][0]) / 2e-5, (m[1][0] - m[0][1]) / 2e-5], w) < 1e-2
+        assert a.degrees(a.rotation(a.quaternion(r)), r) < 1e-3
+    hold = (a.matrix((1, 0, 0), .6), [.01, -.03, .05])   # what the driver adds for a hand
+    def out(t, twist=lambda r, x: (r, x)):
+        r, x = twist(*a.path(t - .012, base)[:2])
+        m = a.mul(r, hold[0]); q = [i + j for i, j in zip(x, a.turned(r, hold[1]))]
+        return {"t": t + 100, "d": [{"m": [*m[0], q[0], *m[1], q[1], *m[2], q[2]], "ok": True}]}
+    times = [i / 100 for i in range(int(a.EACH * len(a.MOVES) * 100))]
+    late, worst, lost, n = a.compare([out(t) for t in times], base, 100, 0)
+    assert late == .012 and lost == 0 and all(x < .01 and y < 1e-5 for x, y in worst.values())
+    swapped = a.compare([out(t, lambda r, x: (r, [x[2] + 3, x[1], x[0] - 3])) for t in times], base, 100, 0)[1]
+    assert swapped["left and right"][1] > .2 and swapped["forward and back"][1] > .2 and swapped["up and down"][1] < .03
+    def recording(sign=1, jump=0):
+        d = b""
+        for i in range(4800):
+            t = i / 200; r, x, v, w, local = a.path(t, base); x = [x[0] + (jump if i > 3000 else 0), *x[1:]]; v = [v[0] * sign, *v[1:]]; head = bytearray(776)
+            struct.pack_into("<8d", head, 8, *a.quaternion(r), t, *local); struct.pack_into("<3d4sId3d", head, 72, *x, b"META", i, t + 5, *v)
+            d += head
+        a.bad.clear()
+        with contextlib.redirect_stdout(io.StringIO()): a.judge(d)
+        return list(a.bad)
+    assert recording() == [] and recording(sign=-1) == ["head, left/right: place follows speed"] and recording(jump=.3) == ["head: no jumps over 5 cm"]
+    a.bad.clear()
 
 
 def test_names():
@@ -151,6 +280,53 @@ def test_hot():
                     open(os.path.join(d, f"thermal_zone{i}", f), "w", newline="\n").write(v + "\n")
             got = subprocess.run(["sh", "-c", fn + 'if hot; then echo "$name $temp"; else echo no; fi'], cwd=d, capture_output=True, text=True).stdout.strip()
         assert got == want, (zones, got)
+
+
+def test_storage():
+    """quest3s/storage.sh on a made-up headset: it writes to userdata and the active boot partition only, and notices when that fails."""
+    text = open(os.path.join(R, "quest3s", "storage.sh"), encoding="utf-8").read()
+    for old, new in (("/sys/class/block", "./sys"), ("/dev/$", "./dev/$"), ("/dev/nbd0", "./dev/nbd0"), ("/proc/", "./proc/"), ("/var/lib/q3s", "./var")):
+        text = text.replace(old, new)
+    fake = """uname() { echo 5.10-x; }
+blockdev() { case $1 in --setro) echo 1;; *) echo 0;; esac > ./sys/${2##*/}/ro; }
+dd() { case "$*" in *of=./dev/$BAD*) [ -z "$BAD" ] || { BAD=; echo junk | command dd conv=notrunc of=./dev/sde7; return; } ;; esac; command dd "$@"; }
+"""
+    disk, stock = os.urandom(3 << 20), b"ANDROID!stock".ljust(1 << 20, b"s")
+    image = (b"ANDROID!" + b"Linux version 5.10-x (me) q3s_storage=run").ljust(8192, b"n")
+
+    def go(*args, extra=(), bad="", size=80 << 21, file=image):
+        with tempfile.TemporaryDirectory() as d:
+            at = lambda *f: os.path.join(d, *f)
+            for f in ("dev", "var", "proc/sys/vm"): os.makedirs(at(f))
+            open(at("proc", "bootconfig"), "w", newline="\n").write('androidboot.slot_suffix = "_b"\n')
+            for name, label, sectors, data in (("nbd0", "", len(disk) // 512, disk), ("sda", "", size, b""), ("sda9", "userdata", size, b"u" * (4 << 20)), ("sde7", "boot_b", 2048, stock),
+                                               ("sde3", "boot_a", 2048, b"a"), ("sda2", "persist", 64, b"keys"), *extra):
+                os.makedirs(at("sys", name)); open(at("dev", name), "wb").write(data)
+                for f, v in (("uevent", "DEVTYPE=x\n" + f"PARTNAME={label}\n" * bool(label)), ("size", f"{sectors}\n"), ("ro", "0\n")):
+                    open(at("sys", name, f), "w", newline="\n").write(v)
+            open(at("new.img"), "wb").write(file)
+            open(at("s.sh"), "w", newline="\n").write(fake + text)
+            r = subprocess.run(["sh", "s.sh", *args], cwd=d, capture_output=True, text=True, env={**os.environ, "BAD": bad})
+            read = lambda n: open(at("dev", n), "rb").read()
+            assert (read("sda2"), read("sde3")) == (b"keys", b"a")
+            free = {n for n in os.listdir(at("sys")) if n[:2] == "sd" and open(at("sys", n, "ro")).read() == "0\n"}
+            return r.returncode, r.stdout, free, read("sda9"), read("sde7")
+
+    assert go("lock")[0:3:2] == (0, {"sda9"}) and go("lock", "all")[0:3:2] == (0, set())
+    twin = [("sdb1", "userdata", 80 << 21, b"")]
+    for command in ("lock", "copy"):
+        code, said, _, data, _ = go(command, extra=twin)
+        assert code and "more than one" in said and data == b"u" * (4 << 20), said
+    assert go("lock", size=1 << 21)[0] and go("copy", size=1 << 11)[0]
+    code, said, _, data, boot = go("copy")
+    assert code == 0 and data == disk + b"u" * (1 << 20) and boot == stock, said
+    code, said, _, data, boot = go("boot", "new.img")
+    assert code == 0 and boot == image + stock[8192:] and data == b"u" * (4 << 20), said
+    for wrong in (b"x" * 8192, image[:-1], image + bytes(1 << 20), image.replace(b"5.10-x", b"5.10-y"), image.replace(b"=run", b"=cop")):
+        code, said, _, _, boot = go("boot", "new.img", file=wrong)
+        assert code and boot == stock, said
+    code, said, _, _, boot = go("boot", "new.img", bad="sde7")
+    assert code and "the old one is back" in said and boot == stock, said
 
 
 def test_adb():
@@ -295,6 +471,13 @@ def test_check():
         assert good == 28 and "left X: NO, came instead: Y" in notes, notes
 
 
+def test_gpu_compare():
+    """tools/q3s_gpucompare.py: rounding is no difference, a wrong pixel is."""
+    from q3s_gpucompare import compare
+    a = bytes(400)
+    assert compare(a, bytes([1]) * 400) == (0, 1) and compare(a, bytes([0, 0, 9, 0]) + bytes(396))[0] == .01
+
+
 def test_slowest():
     """The warp program's own numbers for gamescope's pictures: 100 gaps of 10 ms and one of 50."""
     init = open(os.path.join(R, "image", "src", "init", "init"), encoding="utf-8").read()
@@ -376,6 +559,28 @@ def test_disk():
         assert open(path, "rb").read() == image
 
 
+def load(order, deps):
+    """Run the loop with a fake insmod that refuses a driver until everything it needs is loaded."""
+    loop = INIT[INIT.index("cd /lib/modules;"):INIT.index('cd /; L "')].replace("cd /lib/modules;", "").replace("/proc/cmdline", "cmdline")
+    with tempfile.TemporaryDirectory() as d:
+        open(d + "/modules.load.recovery", "w", newline="\n").write("\n".join(order) + "\n")
+        open(d + "/deps", "w", newline="\n").write("".join(f"{m}:{' '.join(x)}\n" for m, x in deps.items()))
+        open(d + "/cmdline", "w", newline="\n").write("quiet msm_drm.dsi_display0=meta,panel_x: qcom_dload_mode.download_mode=1\n")
+        fake = 'insmod() { [ -z "$2" ] || echo "$*" >> opts; for x in $(sed -n "s/^$1://p" deps); do case " $ok " in *" $x "*) ;; *) return 1;; esac; done; ok="$ok $1"; }\nok=""\n'
+        r = subprocess.run(["sh", "-c", fake + loop + 'echo "$ok"; echo "$left"'], cwd=d, capture_output=True, text=True, timeout=100)
+        assert r.returncode == 0, r.stderr
+        ok, left = r.stdout.split("\n")[:2]
+        opts = set(open(d + "/opts").read().split("\n")) - {""} if os.path.exists(d + "/opts") else set()
+        assert opts == ({"msm_drm.ko dsi_display0=meta,panel_x:"} if "msm_drm.ko" in order else set()), opts
+        return ok.split(), left.split()
+
+
+def test_loop():
+    ok, left = load(["c.ko", "b.ko", "x.ko", "a.ko"], {"a.ko": [], "b.ko": ["a.ko"], "c.ko": ["b.ko"], "x.ko": ["gone.ko"]})
+    assert ok == ["a.ko", "b.ko", "c.ko"] and left == ["x.ko"], (ok, left)
+    assert load(["a.ko", "msm_drm.ko", "qcom-dload-mode.ko"], {"a.ko": []})[1] == []   # only the display driver gets its option
+
+
 def test_island():
     """The tracking test stops for firmware images on the disk and for messages about updates, and for nothing else."""
     s = open(os.path.join(R, "quest3s", "island-inner.sh"), encoding="utf-8").read()
@@ -394,4 +599,21 @@ def test_island():
 for name, test in list(globals().items()):
     if name.startswith("test_"):
         test()
+if len(sys.argv) > 2:
+    order = open(sys.argv[1]).read().split()
+    deps = {l.split(":")[0].split("/")[-1]: [x.split("/")[-1] for x in l.split(":")[1].split()] for l in open(sys.argv[2]) if ":" in l}
+    ok, left = load(order, {m: deps[m] for m in order})
+    print(f"firmware list: {len(ok)} of {len(order)} load, left: {left}")
+    assert not left
+if len(sys.argv) > 4:
+    v, b = open(sys.argv[3], "rb").read(), open(sys.argv[4], "rb").read()
+    ksz, rsz = struct.unpack_from("<II", b, 8)
+    joined = v[4096:4096 + struct.unpack_from("<I", v, 24)[0]] + b[4096 + p.up(ksz):][:rsz]
+    print("joined ramdisk:", archives(joined)); assert archives(joined)[-1] == "init"
+    ko = {n.split("/")[-1] for n in files(b) if n.endswith(".ko")}
+    print("kernel", re.search(rb"Linux version (\d\S+)", b[4096:4096 + ksz]).group(1).decode(), "with", f"{len(ko)} own drivers" if ko else "the stock drivers")
+    assert not ko or not set(order) - ko, set(order) - ko
+    if "init.q3s" in (f := files(b)):   # nothing of the port from the old base image where the repository has a newer one
+        old = [n for n, r in p.CURRENT.items() if f[n] != (p.driver if "driver" in n else bytes)(open(f"{R}/image/prebuilt/{r}", "rb").read())]
+        assert not old, f"not the repository's: {old}"
 print("quest3s: ok")
