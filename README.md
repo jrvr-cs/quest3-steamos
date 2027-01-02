@@ -6,7 +6,7 @@
 
 This runs the Steam Frame's ARM version of SteamOS on the Quest 3. It is not an emulator and not a streaming setup: the headset starts SteamOS, then SteamVR with Steam's VR interface. Head and controller tracking come from Meta's own tracking software, read from the headset's own partitions.
 
-**Only for the Quest 3 (`eureka`)** with an unlocked bootloader and Quest OS build 53145330037100520, because the tracking uses values of that build. Do not use it on any other headset. For the Quest 2, see the two projects above.
+**Only for the Quest 3 (`eureka`)** with an unlocked bootloader, root access and Quest OS build 53145330037100520, because the tracking uses values of that build. Do not use it on any other headset. For the Quest 2, see the two projects above.
 
 **Quest 3S (`panther`): for developers only.** Its files are here again, but the current ones have not been tried on a Quest 3S. The installer and the start image of the Quest 3 are not for it. How to build it: [docs/Quest3S-Build.md](docs/Quest3S-Build.md).
 

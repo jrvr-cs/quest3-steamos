@@ -45,6 +45,8 @@ The tests are described in [Quest3-RAM-Test.md](Quest3-RAM-Test.md), the differe
 
 `python quest3\installer.py` (needs `python -m pip install pillow zstandard`), or `Quest3-SteamOS.exe` from the workflow `build-quest3-installer`. It does the steps below by itself, shows what is missing, and starts SteamOS from memory after a question. Only the buttons described in "SteamOS on the headset" can write to the headset.
 
+In Quest OS it asks for an unlocked bootloader, root access (`su -c id`, which only reads), this Quest OS build and a charged battery before it goes on. Once SteamOS is on the headset, these are not asked again.
+
 **Back up Quest OS** in the same window starts `quest3/backup.img` from memory and copies every partition to `quest3/backups/quest-os-<date>` on the PC: Quest OS, apps, data. It only reads. Empty parts are skipped, the rest is packed, each piece has a checksum, and the whole backup is read again at the end. `python quest3\\backup.py --check` compares it again later.
 
 What the backup can bring back, once the installer can write it: Quest OS always, because SteamOS does not touch the partition it is in (`super`). Apps and data as long as Quest OS has not started in between: it makes a new key for an empty headset, and the old data cannot be read with that.

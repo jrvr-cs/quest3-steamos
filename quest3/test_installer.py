@@ -75,10 +75,30 @@ class InstallerTest(unittest.TestCase):
         self.assertEqual((self.folder / "a").read_bytes(), b"evil")
 
     def test_checks(self):
-        answers = {"getprop ro.build.version.incremental": setup.BUILD, "getprop ro.boot.flash.locked": "0", "dumpsys battery": "Current state:\n  level: 80\n  scale: 100"}
-        self.assertEqual(setup.check({"ask": answers.get}), ([], setup.BUILD, 80))
-        answers |= {"getprop ro.boot.flash.locked": "1", "getprop ro.build.version.incremental": "1", "dumpsys battery": "  level: 12"}
-        self.assertEqual(len(setup.check({"ask": answers.get})[0]), 3)
+        root = "uid=0(root) gid=0(root) groups=0(root)"
+        answers = {"getprop ro.build.version.incremental": setup.BUILD, "getprop ro.boot.flash.locked": "0", "dumpsys battery": "Current state:\n  level: 80\n  scale: 100", "su -c id": root}
+        asked = []
+        found = {"serial": "a", "ask": lambda line: asked.append(line) or answers[line]}
+        with mock.patch.object(setup, "ROOTED", set()):
+            for none in ("", "/system/bin/sh: su: inaccessible or not found", "uid=2000(shell) gid=2000(shell)", "Permission denied"):
+                answers["su -c id"] = none
+                problems = setup.check(found)[0]
+                self.assertEqual(len(problems), 1)
+                self.assertIn("no root access", problems[0])
+            answers["su -c id"] = root
+            self.assertEqual(setup.check(found), ([], setup.BUILD, 80))
+            asked.clear()
+            self.assertEqual(setup.check(found), ([], setup.BUILD, 80))
+            self.assertNotIn("su -c id", asked)
+            answers |= {"getprop ro.boot.flash.locked": "1", "getprop ro.build.version.incremental": "1", "dumpsys battery": "  level: 12", "su -c id": ""}
+            self.assertEqual(len(setup.check(found | {"serial": "b"})[0]), 4)
+
+    def test_root_is_not_asked_once_steamos_is_on_the_headset(self):
+        for stage in ("half", "copied", "kept"):
+            with mock.patch.object(setup, "stage", return_value=stage), mock.patch.object(setup.probe, "attached", return_value=[]), mock.patch.object(setup.probe, "locate", return_value="fastboot"), \
+                    mock.patch.object(setup, "check", side_effect=AssertionError), mock.patch.object(setup, "wait_for_bootloader") as waits:
+                setup.into_bootloader(setup.Phone())
+            waits.assert_called_once()
 
     def test_parts(self):
         with mock.patch.object(setup, "PARTS", self.folder), mock.patch.object(setup, "pins", lambda: {"address": "https://x", "files": {"Image": hashlib.sha256(b"kernel").hexdigest()}}):
@@ -95,7 +115,7 @@ class InstallerTest(unittest.TestCase):
     def test_backup_asks_first(self):
         found = {"ask": {"df -k /storage/emulated/0/Android/data 2>/dev/null | tail -n 1": "/dev/block/dm-48 469762048 3460300 466301748 1% /data"}.get}
         self.assertEqual(setup.used_by_apps(found), 3460300 << 10)
-        with mock.patch.object(setup, "have_parts", return_value=True), mock.patch.object(setup, "headset", return_value=(found, "")), mock.patch.object(setup, "check", return_value=([], setup.BUILD, 90)), \
+        with mock.patch.object(setup, "have_parts", return_value=True), mock.patch.object(setup, "stage", return_value=None), mock.patch.object(setup, "headset", return_value=(found, "")), mock.patch.object(setup, "check", return_value=([], setup.BUILD, 90)), \
                 mock.patch.object(setup.shutil, "disk_usage", return_value=mock.Mock(free=1 << 40)) as disk, mock.patch.object(setup, "into_bootloader", side_effect=AssertionError):
             with self.assertRaises(valve.Stopped):
                 setup.back_up(setup.Phone())

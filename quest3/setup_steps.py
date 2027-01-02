@@ -28,6 +28,7 @@ PINS = HERE / "parts.json"
 TOOLS = {"win32": "windows", "darwin": "darwin"}.get(sys.platform, "linux")
 TOOLS_ADDRESS = f"https://dl.google.com/android/repository/platform-tools-latest-{TOOLS}.zip"
 LEAST_BATTERY = 40
+ROOTED = set()
 GIGABYTE = 1 << 30
 
 
@@ -72,6 +73,15 @@ def headset():
     return {"adb": adb, "serial": ready[0], "ask": ask}, ""
 
 
+def rooted(found):
+    serial = found.get("serial")
+    if serial not in ROOTED:
+        if not found["ask"]("su -c id").startswith("uid=0"):
+            return False
+        ROOTED.add(serial)
+    return True
+
+
 def check(found):
     ask = found["ask"]
     build, locked = ask("getprop ro.build.version.incremental"), ask("getprop ro.boot.flash.locked")
@@ -79,6 +89,8 @@ def check(found):
     problems = []
     if locked != "0":
         problems.append("The bootloader is locked. SteamOS can only start on a headset with an unlocked bootloader.")
+    if not rooted(found):
+        problems.append("The headset has no root access. Root it first. If it is rooted, put it on and allow root for the shell.")
     if build != BUILD:
         problems.append(f"Quest OS is build {build}. Only {BUILD} is known to work, because the head tracking uses values of that build.")
     if level < LEAST_BATTERY:
