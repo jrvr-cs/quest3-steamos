@@ -7,6 +7,7 @@ on:
     paths:
       - '.github/workflows/build-quest3-programs.yml'
       - 'quest3s/q3nbd.c'
+      - 'quest3s/q3camlive3.c'
       - 'quest3/src/keep.c'
       - 'quest3/src/put.c'
       - 'quest3/src/sound.c'
@@ -57,6 +58,7 @@ jobs:
             -fno-stack-protector -fvisibility=hidden -std=c++17 -isystem image/src/hmd/stub -Iimage/src/hmd -fuse-ld=lld -Wl,--version-script=image/src/hmd/exports.map \
             -mno-outline-atomics -Wl,-z,defs -Wl,-soname,driver_q2hmd.so -o quest3/prebuilt/driver_q2hmd.so image/src/hmd/driver_q2hmd.cpp /tmp/libc.so.6
           python3 -B tools/test_driver_load.py quest3/prebuilt/driver_q2hmd.so
+          python3 -B tools/test_q3_camera.py
           python3 -B tools/test_q2_touch_loss.py
           python3 -B tools/test_stream_rates.py
           python3 -B tools/test_controller_gaps.py
@@ -108,6 +110,10 @@ jobs:
           needs=$(readelf -Ws --dyn-syms $out/libq2island.so | awk '$7 == "UND" && $8 != "" { print $8 }' | sort -u | xargs)
           test "$needs" = "$(echo __errno clock_gettime close dlsym flock free malloc memcpy nanosleep open read rename strdup strlen vsnprintf | tr ' ' '\n' | sort -u | xargs)" || { echo "needs: $needs"; exit 1; }
           for name in Q2ISLAND-BLOCKED-FW syncboss_update_firmware syncboss_input_unpair 'syncboss packet'; do grep -aq "$name" $out/libq2island.so; done
+      - name: The colour cameras for SteamVR's room view
+        run: |
+          "$ANDROID_NDK_LATEST_HOME"/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android34-clang -O2 -Wall -o quest3/prebuilt/tracking/q3camlive3 quest3s/q3camlive3.c -ldl
+          test "$(readelf -d quest3/prebuilt/tracking/q3camlive3 | grep -o 'lib[a-z]*\.so' | sort | xargs)" = "libc.so libdl.so"
       - name: The player for the speakers
         run: |
           clang -Wall -O2 quest3/src/loud_check.c -lm -o /tmp/loud

@@ -25,6 +25,8 @@ typedef unsigned long q2thread;
 int pthread_create(q2thread *, const void *, void *(*)(void *), void *);
 struct q2sched { int prio; };
 int sched_setscheduler(int, int, const q2sched *);
+void *memcpy(void *, const void *, size_t);
+void *memset(void *, int, size_t);
 }
 void *operator new(size_t n) { return malloc(n); }
 void operator delete(void *p) noexcept { free(p); }
@@ -38,6 +40,7 @@ static IVRServerDriverHost *g_host;
 static IVRProperties *g_props;
 static IVRDriverInput *g_input;
 static IVRSettings *g_set;
+static IVRDriverContext *g_ctx;
 
 static void Log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 extern "C" int vsnprintf(char *, size_t, const char *, __builtin_va_list);
@@ -177,6 +180,11 @@ static void setStr(PropertyContainerHandle_t c, ETrackedDeviceProperty p, const 
 template <class T> static void setVal(PropertyContainerHandle_t c, ETrackedDeviceProperty p, T v, PropertyTypeTag_t tag)
 {
 	PropertyWrite_t w = {}; w.prop = p; w.writeType = PropertyWrite_Set; w.pvBuffer = &v; w.unBufferSize = sizeof v; w.unTag = tag;
+	g_props->WritePropertyBatch(c, &w, 1);
+}
+static void setRaw(PropertyContainerHandle_t c, ETrackedDeviceProperty p, const void *buf, uint32_t size, PropertyTypeTag_t tag)
+{
+	PropertyWrite_t w = {}; w.prop = p; w.writeType = PropertyWrite_Set; w.pvBuffer = (void *)buf; w.unBufferSize = size; w.unTag = tag;
 	g_props->WritePropertyBatch(c, &w, 1);
 }
 
@@ -1358,6 +1366,10 @@ static void eraseVal(PropertyContainerHandle_t c, ETrackedDeviceProperty p)
 // table with a game loading: 6.8e-8 and 1.2e-6
 #define WORN_TURN2 1.1e-6
 #define WORN_MOVE2 4.0e-6
+class Q2Hmd;
+static void *q3cam_get(Q2Hmd *hmd);
+static void q3cam_props(Q2Hmd *hmd, PropertyContainerHandle_t c);
+static void q3cam_stop();
 class Q2Hmd : public ITrackedDeviceServerDriver {
 public:
 	uint32_t id = k_unTrackedDeviceIndexInvalid;
@@ -1608,7 +1620,7 @@ public:
 		setVal<bool>(c, Prop_DisplayDebugMode_Bool, envi("Q2VR_DEBUGMODE", 0) != 0, k_unBoolPropertyTag);
 		setVal<int32_t>(c, Prop_EdidVendorID_Int32, 0xD222, k_unInt32PropertyTag);   // "VLV": first entry of SteamVR's direct-mode list
 		setVal<int32_t>(c, Prop_EdidProductID_Int32, 0xAA01, k_unInt32PropertyTag);
-		pcvr_props(c); WornInit(c);
+		pcvr_props(c); WornInit(c); q3cam_props(this, c);
 		if (Q3) {
 			setVal<float>(c, Prop_DisplayAvailableFrameRates_Float_Array, (float)envi("Q2VR_HZ", 72), k_unFloatPropertyTag);
 			Log("q2hmd: refresh rates for streaming: %d Hz\n", envi("Q2VR_HZ", 72));
@@ -1621,7 +1633,7 @@ public:
 		Log("q2hmd: activated id %u, display %ux%u, on desktop %d\n", id, DW, DH, (int)disp.IsDisplayOnDesktop());
 		return VRInitError_None;
 	}
-	void Deactivate() override { id = k_unTrackedDeviceIndexInvalid; }
+	void Deactivate() override { id = k_unTrackedDeviceIndexInvalid; q3cam_stop(); }
 	static void *pose_thread(void *a)
 	{
 		Q2Hmd *h = (Q2Hmd *)a;
@@ -1659,6 +1671,7 @@ public:
 	{
 		Log("q2hmd: GetComponent(%s)\n", name);
 		if (!strcmp(name, IVRDisplayComponent_Version)) return &disp;
+		if (!strcmp(name, IVRCameraComponent_Version)) return q3cam_get(this);
 		return nullptr;
 	}
 	void DebugRequest(const char *, char *buf, uint32_t n) override { if (n) buf[0] = 0; }
@@ -1729,6 +1742,323 @@ public:
 	}
 };
 
+// ---- Quest 3 colour cameras as SteamVR's own camera (IVRCameraComponent_003) -> room view / passthrough ----
+// The island's q3camlive3 publishes both colour cameras (cam 4 left, cam 5 right, 960x720 NV12 each) into
+// /dev/shm/q3cam/live/frame.bin (2 slots, seqlock).  SteamVR's camera host (vrserver) hands us frame buffers and
+// asks for frames; we stack the two cameras (left above right, NV12 960x1440) into those buffers and call its sink
+// callback, so vrcompositor's own room view draws them (chaperone over passthrough, ToggleRoomView, ...).
+// Calibration: the headset's camera_calibration.json (IMX471 2328x1748, PinholeSymmetric + Fisheye62), scaled to
+// the feed's 960x720.  Q2VR_CAM=0 turns it off; on Quest 2/3S it is only on when the feed exists or Q2VR_CAM=1.
+#define Q3CAM_W 960
+#define Q3CAM_H 720
+#define Q3CAM_FW Q3CAM_W
+#define Q3CAM_FH (Q3CAM_H * 2)
+#define Q3CAM_FSIZE (Q3CAM_FW * Q3CAM_FH * 3 / 2)
+#define Q3CAM_FEED "/dev/shm/q3cam/live/frame.bin"
+#define Q3CAM_HDR 64
+#define Q3CAM_SLOT_DATA (2 * (Q3CAM_W * Q3CAM_H + Q3CAM_W * (Q3CAM_H / 2)))
+#define Q3CAM_SLOT_SIZE (Q3CAM_HDR + Q3CAM_SLOT_DATA)
+#define Q3CAM_FILE_SIZE (Q3CAM_HDR + 2 * Q3CAM_SLOT_SIZE)
+
+struct Q3FeedHdr { uint32_t magic, version, w, h, slot_size, nslots; uint32_t pad[10]; };
+struct Q3SlotHdr { volatile uint32_t seq; uint32_t w, h, pad0; uint64_t frame_no, ts_ns, write_ns; uint32_t ysize, uvsize; uint32_t pad[4]; };
+struct Q3CamCal { float fx, cx, cy; double k[6], p[2]; float tohead[12]; };
+static const Q3CamCal Q3CAL[2] = {
+	// camera 4 (left): IMX471, PinholeSymmetric [fx, cx, cy] (fy = fx), Fisheye62 k0..k5 + p0,p1, DeviceFromCamera
+	{ 1053.1982804222214f, 1168.9128922963384f, 869.7809761365623f,
+	  { -0.25471279807358305, 0.43558211718304113, -0.8525858055630743, 0.8557173119315582, -0.4305414913216027, 0.08725764493368843 },
+	  { -0.0008957782332369183, 9.49303849698735e-05 },
+	  { 0.9999412210374184f, -4.5414317794464486e-05f, 0.010842158813460668f, -0.03209818058289477f,
+	    0.002057303192508923f, -0.9810293413953732f, -0.1938483913395593f, -0.017510832743245996f,
+	    0.010645279412521597f, 0.19385930274015892f, -0.9809715840774029f, -0.06269867283097245f } },
+	// camera 5 (right)
+	{ 1052.7171277166117f, 1157.6870245879295f, 874.9904686674315f,
+	  { -0.25519664960197613, 0.44515117069631804, -0.8887520904226974, 0.9193291257736418, -0.4838845505259469, 0.1043351060471439 },
+	  { -9.25107368570205e-05, 0.00044478134657952435 },
+	  { 0.9999684513167897f, 0.004318535151830541f, -0.006666830224593902f, 0.031808091161796684f,
+	    0.0029685400199892823f, -0.9816580382802642f, -0.19062708005394702f, -0.017566518044006323f,
+	    -0.007367777225926205f, 0.19060127526825893f, -0.9816398880062196f, -0.06274096652923494f } },
+};
+static const double Q3CAL_W = 2328.0, Q3CAL_H = 1748.0;
+// FTheta (4 coefficients) fitted to the Fisheye62 radial curve over the image, for the properties / apps; the
+// component's GetCameraDistortion uses the exact Fisheye62.
+static const double Q3FTHETA[2][4] = { { -0.27172685, 0.37411374, -0.38876601, 0.12859646 }, { -0.27499623, 0.40708193, -0.44934803, 0.15804175 } };
+
+class IVRBlockQueue005 {
+public:
+	virtual int Create(PropertyContainerHandle_t *queue, const char *path, uint32_t data_size, uint32_t header_size, uint32_t count, uint32_t flags) = 0;
+	virtual int Connect(PropertyContainerHandle_t *queue, const char *path) = 0;
+	virtual int Destroy(PropertyContainerHandle_t queue) = 0;
+};
+
+static float q3atan(float x)   // |x| <= 1, error ~1e-5 rad
+{
+	float x2 = x * x;
+	return x * (0.9998660f + x2 * (-0.3302995f + x2 * (0.1801410f + x2 * (-0.0851330f + x2 * 0.0208351f))));
+}
+static float q3atanr(float r) { return r > 1.0f ? 1.57079633f - q3atan(1.0f / r) : q3atan(r); }
+
+class Q3Camera : public IVRCameraComponent {
+public:
+	Q2Hmd *hmd = nullptr;
+	volatile int lock = 0;
+	uint8_t *feed = nullptr;
+	void *buffers[8]; int nbuffers = 0; uint32_t bufsize = 0;
+	CameraVideoStreamFrame_t frames[8]; int latest = -1;
+	ICameraVideoSinkCallback *sink = nullptr;
+	volatile int streaming = 0, paused = 0;
+	uint32_t seq = 0; long start_ns = 0;
+	q2thread th; int th_started = 0;
+	uint64_t last_frameno = 0;
+	IVRBlockQueue005 *queues = nullptr; PropertyContainerHandle_t meshq[2] = { 0, 0 };
+
+	bool OpenFeed()
+	{
+		if (feed) return true;
+		int fd = open(Q3CAM_FEED, 0);
+		if (fd < 0) return false;
+		void *m = mmap(0, Q3CAM_FILE_SIZE, 1 /*PROT_READ*/, 1 /*MAP_SHARED*/, fd, 0);
+		if (m == (void *)-1) { close(fd); return false; }
+		feed = (uint8_t *)m;
+		Q3FeedHdr *fh = (Q3FeedHdr *)feed;
+		Log("q3cam: feed %s: magic %08x %ux%u slot %u x%u\n", Q3CAM_FEED, fh->magic, fh->w, fh->h, fh->slot_size, fh->nslots);
+		return true;
+	}
+	TrackedDevicePose_t PoseNow()
+	{
+		TrackedDevicePose_t t = {};
+		if (!hmd) return t;
+		DriverPose_t p = hmd->GetPose();
+		double w = p.qRotation.w, x = p.qRotation.x, y = p.qRotation.y, z = p.qRotation.z;
+		double r[3][3] = {
+			{ 1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w) },
+			{ 2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w) },
+			{ 2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y) } };
+		for (int i = 0; i < 3; i++) {
+			for (int j = 0; j < 3; j++) t.mDeviceToAbsoluteTracking.m[i][j] = (float)r[i][j];
+			t.mDeviceToAbsoluteTracking.m[i][3] = (float)p.vecPosition[i];
+			t.vVelocity.v[i] = (float)p.vecVelocity[i];
+			t.vAngularVelocity.v[i] = (float)p.vecAngularVelocity[i];
+		}
+		t.eTrackingResult = p.result;
+		t.bPoseIsValid = p.poseIsValid;
+		t.bDeviceIsConnected = p.deviceIsConnected;
+		return t;
+	}
+	static void *thread_main(void *a) { ((Q3Camera *)a)->Run(); return nullptr; }
+	void Run()
+	{
+		while (streaming) {
+			if (!feed && !OpenFeed()) { q2ts t = { 0, 2000000 }; nanosleep(&t, 0); continue; }
+			Q3FeedHdr *fh = (Q3FeedHdr *)feed;
+			if (fh->magic != 0x51434d33u || fh->w != Q3CAM_W || fh->h != Q3CAM_H || fh->nslots != 2 || fh->slot_size != Q3CAM_SLOT_SIZE) {
+				q2ts t = { 0, 2000000 }; nanosleep(&t, 0); continue;
+			}
+			int best = -1; uint64_t bestno = last_frameno;
+			for (int s = 0; s < 2; s++) {
+				Q3SlotHdr *sh = (Q3SlotHdr *)(feed + Q3CAM_HDR + (size_t)s * Q3CAM_SLOT_SIZE);
+				uint32_t q1 = __atomic_load_n(&sh->seq, __ATOMIC_ACQUIRE);
+				if (q1 & 1) continue;
+				if (sh->frame_no > bestno) { bestno = sh->frame_no; best = s; }
+			}
+			if (best < 0) { q2ts t = { 0, 500000 }; nanosleep(&t, 0); continue; }
+			Q3SlotHdr *sh = (Q3SlotHdr *)(feed + Q3CAM_HDR + (size_t)best * Q3CAM_SLOT_SIZE);
+			uint32_t q1 = __atomic_load_n(&sh->seq, __ATOMIC_ACQUIRE);
+			if (q1 & 1) continue;
+			int index; void *buf;
+			{ Lock lk(&lock); index = (latest + 1) % nbuffers; buf = buffers[index]; }
+			const uint8_t *src = (const uint8_t *)sh + Q3CAM_HDR;
+			uint8_t *dst = (uint8_t *)buf;
+			const uint32_t ysz = Q3CAM_W * Q3CAM_H, uvsz = Q3CAM_W * (Q3CAM_H / 2), csz = ysz + uvsz;
+			memcpy(dst, src, ysz);                                             // cam 4 (left) Y -> top
+			memcpy(dst + ysz, src + csz, ysz);                                 // cam 5 (right) Y -> bottom
+			memcpy(dst + Q3CAM_FW * Q3CAM_FH, src + ysz, uvsz);                // cam 4 UV
+			memcpy(dst + Q3CAM_FW * Q3CAM_FH + uvsz, src + csz + ysz, uvsz);   // cam 5 UV
+			uint32_t q2 = __atomic_load_n(&sh->seq, __ATOMIC_ACQUIRE);
+			if (q1 != q2) continue;                                            // overwritten while copying: retry
+			last_frameno = sh->frame_no;
+			long now = mono_ns(), ts = (long)sh->ts_ns;
+			if (ts > now + 1000000000L || ts < now - 1000000000L) ts = now;    // not the same clock: use now
+			CameraVideoStreamFrame_t f = {};
+			f.m_nStreamFormat = CVS_FORMAT_NV12;
+			f.m_nWidth = Q3CAM_FW; f.m_nHeight = Q3CAM_FH;
+			f.m_nImageDataSize = Q3CAM_FSIZE;
+			f.m_nFrameSequence = seq++;
+			f.m_nBufferIndex = (uint32_t)index;
+			f.m_nBufferCount = (uint32_t)nbuffers;
+			f.m_flFrameElapsedTime = (double)(ts - start_ns) * 1e-9;
+			f.m_flFrameDeliveryRate = 60.0;
+			f.m_flFrameCaptureTime_DriverAbsolute = (double)ts * 1e-9;
+			f.m_flFrameCaptureTime_ServerRelative = (double)(ts - now) * 1e-9;
+			f.m_nFrameCaptureTicks_ServerAbsolute = (uint64_t)ts;
+			f.m_RawTrackedDevicePose = PoseNow();
+			f.m_pImageData = (uint64_t)(uintptr_t)buf;
+			{ Lock lk(&lock); frames[index] = f; latest = index; }
+			if (sink) sink->OnCameraVideoSinkCallback();
+			static long lastlog; if (now - lastlog > 1000000000L) { lastlog = now; Log("q3cam: %u frames, %ux%u NV12, age %.1f ms\n", seq, Q3CAM_FW, Q3CAM_FH, (double)(now - ts) * 1e-3); }
+		}
+	}
+	bool GetCameraFrameDimensions(ECameraVideoStreamFormat fmt, uint32_t *w, uint32_t *h) override
+	{
+		if (fmt != CVS_FORMAT_NV12 && (uint32_t)fmt != 0xffffffffu) return false;
+		*w = Q3CAM_FW; *h = Q3CAM_FH; return true;
+	}
+	bool GetCameraFrameBufferingRequirements(int *queue, uint32_t *size) override
+	{
+		*queue = 4; *size = Q3CAM_FSIZE;
+		Log("q3cam: %d buffers of %u bytes wanted\n", *queue, *size);
+		return true;
+	}
+	bool SetCameraFrameBuffering(int count, void **bufs, uint32_t size) override
+	{
+		if (count < 2 || count > 8 || size < Q3CAM_FSIZE) { Log("q3cam: %d buffers of %u bytes refused (%u needed)\n", count, size, Q3CAM_FSIZE); return false; }
+		Lock lk(&lock);
+		nbuffers = count; bufsize = size;
+		for (int i = 0; i < count; i++) { buffers[i] = bufs[i]; memset(bufs[i], 0, Q3CAM_FSIZE); }
+		latest = -1;
+		Log("q3cam: %d buffers of %u bytes\n", count, size);
+		return true;
+	}
+	bool SetCameraVideoStreamFormat(ECameraVideoStreamFormat fmt) override { return fmt == CVS_FORMAT_NV12; }
+	ECameraVideoStreamFormat GetCameraVideoStreamFormat() override { return CVS_FORMAT_NV12; }
+	bool StartVideoStream() override
+	{
+		if (th_started && streaming) return true;
+		if (nbuffers < 2) { Log("q3cam: no buffers to stream into\n"); return false; }
+		if (th_started) { q2ts t = { 0, 5000000 }; nanosleep(&t, 0); }   // let the old thread leave
+		streaming = 1; paused = 0; seq = 0; start_ns = mono_ns();
+		pthread_create(&th, 0, thread_main, this); th_started = 1;
+		Log("q3cam: streaming %ux%u NV12 from %s\n", Q3CAM_FW, Q3CAM_FH, Q3CAM_FEED);
+		return true;
+	}
+	void StopVideoStream() override { if (th_started) { streaming = 0; th_started = 0; } }
+	bool IsVideoStreamActive(bool *p, float *elapsed) override
+	{
+		*p = paused != 0;
+		*elapsed = streaming ? (float)((double)(mono_ns() - start_ns) * 1e-9) : 0.0f;
+		return streaming != 0;
+	}
+	const CameraVideoStreamFrame_t *GetVideoStreamFrame() override
+	{
+		Lock lk(&lock);
+		return latest >= 0 ? &frames[latest] : nullptr;
+	}
+	void ReleaseVideoStreamFrame(const CameraVideoStreamFrame_t *) override {}
+	bool SetAutoExposure(bool) override { return true; }
+	bool PauseVideoStream() override { paused = 1; return true; }
+	bool ResumeVideoStream() override { paused = 0; return true; }
+	bool GetCameraDistortion(uint32_t cam, float u, float v, float *ou, float *ov) override
+	{
+		if (cam >= 2) return false;
+		const Q3CamCal &c = Q3CAL[cam];
+		float fx = c.fx * (float)(Q3CAM_W / Q3CAL_W), fy = c.fx * (float)(Q3CAM_H / Q3CAL_H);
+		float cx = c.cx * (float)(Q3CAM_W / Q3CAL_W), cy = c.cy * (float)(Q3CAM_H / Q3CAL_H);
+		float x = (u * Q3CAM_W - cx) / fx, y = (v * Q3CAM_H - cy) / fy;
+		float r = __builtin_sqrtf(x * x + y * y), th = q3atanr(r), t2 = th * th;
+		float poly = 1.0f + t2 * (c.k[0] + t2 * (c.k[1] + t2 * (c.k[2] + t2 * (c.k[3] + t2 * (c.k[4] + t2 * c.k[5])))));
+		float sc = r > 1e-6f ? (th * poly) / r : 1.0f;
+		float xr = x * sc, yr = y * sc, rd2 = xr * xr + yr * yr;
+		float xd = xr + c.p[0] * (2 * xr * xr + rd2) + 2 * c.p[1] * xr * yr;
+		float yd = yr + c.p[0] * (rd2 + 2 * yr * yr) + 2 * c.p[1] * xr * yr;
+		*ou = (fx * xd + cx) / Q3CAM_W;
+		*ov = (fy * yd + cy) / Q3CAM_H;
+		return true;
+	}
+	bool GetCameraProjection(uint32_t cam, EVRTrackedCameraFrameType, float zn, float zf, HmdMatrix44_t *out) override
+	{
+		if (cam >= 2) return false;
+		const Q3CamCal &c = Q3CAL[cam];
+		float fx = c.fx * (float)(Q3CAM_W / Q3CAL_W), fy = c.fx * (float)(Q3CAM_H / Q3CAL_H);
+		float cx = c.cx * (float)(Q3CAM_W / Q3CAL_W), cy = c.cy * (float)(Q3CAM_H / Q3CAL_H);
+		float w = (float)Q3CAM_W, h = (float)Q3CAM_H;
+		*out = {};
+		out->m[0][0] = 2 * fx / w; out->m[0][2] = 1 - 2 * cx / w;
+		out->m[1][1] = 2 * fy / h; out->m[1][2] = 2 * cy / h - 1;
+		out->m[2][2] = -(zf + zn) / (zf - zn); out->m[2][3] = -2 * zf * zn / (zf - zn);
+		out->m[3][2] = -1;
+		return true;
+	}
+	bool SetFrameRate(int, int) override { return false; }
+	bool SetCameraVideoSinkCallback(ICameraVideoSinkCallback *cb) override { sink = cb; return true; }
+	bool GetCameraCompatibilityMode(ECameraCompatibilityMode *m) override { *m = CAMERA_COMPAT_MODE_BULK_DEFAULT; return true; }
+	bool SetCameraCompatibilityMode(ECameraCompatibilityMode m) override { return m == CAMERA_COMPAT_MODE_BULK_DEFAULT; }
+	bool GetCameraFrameBounds(EVRTrackedCameraFrameType, uint32_t *l, uint32_t *t, uint32_t *w, uint32_t *h) override
+	{
+		*l = 0; *t = 0; *w = Q3CAM_FW; *h = Q3CAM_FH; return true;
+	}
+	bool GetCameraIntrinsics(uint32_t cam, EVRTrackedCameraFrameType type, HmdVector2_t *focal, HmdVector2_t *center, EVRDistortionFunctionType *dt, double coef[k_unMaxDistortionFunctionParameters]) override
+	{
+		if (cam >= 2) return false;
+		const Q3CamCal &c = Q3CAL[cam];
+		focal->v[0] = c.fx * (float)(Q3CAM_W / Q3CAL_W);
+		focal->v[1] = c.fx * (float)(Q3CAM_H / Q3CAL_H);
+		center->v[0] = c.cx * (float)(Q3CAM_W / Q3CAL_W);
+		center->v[1] = c.cy * (float)(Q3CAM_H / Q3CAL_H);
+		bool distorted = type == VRTrackedCameraFrameType_Distorted;
+		*dt = distorted ? VRDistortionFunctionType_FTheta : VRDistortionFunctionType_None;
+		for (uint32_t i = 0; i < k_unMaxDistortionFunctionParameters; i++) coef[i] = distorted && i < 4 ? Q3FTHETA[cam][i] : 0.0;
+		return true;
+	}
+	void SetProperties(PropertyContainerHandle_t c)
+	{
+		setVal<bool>(c, Prop_HasCamera_Bool, true, k_unBoolPropertyTag);
+		setVal<bool>(c, Prop_HasCameraComponent_Bool, true, k_unBoolPropertyTag);
+		setVal<int32_t>(c, Prop_NumCameras_Int32, 2, k_unInt32PropertyTag);
+		setVal<int32_t>(c, Prop_CameraFrameLayout_Int32, EVRTrackedCameraFrameLayout_Stereo | EVRTrackedCameraFrameLayout_VerticalLayout, k_unInt32PropertyTag);
+		setVal<int32_t>(c, Prop_CameraStreamFormat_Int32, CVS_FORMAT_NV12, k_unInt32PropertyTag);
+		setVal<bool>(c, Prop_CameraSupportsCompatibilityModes_Bool, false, k_unBoolPropertyTag);
+		HmdMatrix34_t tohead[2]; int32_t funcs[2]; double coefs[2][k_unMaxDistortionFunctionParameters]; HmdVector4_t wb[2];
+		for (int i = 0; i < 2; i++) {
+			for (int r = 0; r < 3; r++) for (int k = 0; k < 4; k++) tohead[i].m[r][k] = Q3CAL[i].tohead[r * 4 + k];
+			funcs[i] = VRDistortionFunctionType_FTheta;
+			for (uint32_t k = 0; k < k_unMaxDistortionFunctionParameters; k++) coefs[i][k] = k < 4 ? Q3FTHETA[i][k] : 0.0;
+			wb[i].v[0] = wb[i].v[1] = wb[i].v[2] = wb[i].v[3] = 1.0f;
+		}
+		setRaw(c, Prop_CameraToHeadTransform_Matrix34, &tohead[0], sizeof tohead[0], k_unHmdMatrix34PropertyTag);
+		setRaw(c, Prop_CameraToHeadTransforms_Matrix34_Array, tohead, sizeof tohead, k_unHmdMatrix34PropertyTag);
+		setRaw(c, Prop_CameraDistortionFunction_Int32_Array, funcs, sizeof funcs, k_unInt32PropertyTag);
+		setRaw(c, Prop_CameraDistortionCoefficients_Float_Array, coefs, sizeof coefs, k_unDoublePropertyTag);
+		setRaw(c, Prop_CameraWhiteBalance_Vector4_Array, wb, sizeof wb, k_unHmdVector4PropertyTag);
+		Log("q3cam: camera properties set (2 cameras, NV12 %ux%u, vertical stereo)\n", Q3CAM_FW, Q3CAM_FH);
+	}
+	void CreateMeshQueues()
+	{
+		if (!g_ctx || queues) return;
+		EVRInitError err = VRInitError_None;
+		queues = (IVRBlockQueue005 *)g_ctx->GetGenericInterface("IVRBlockQueue_005", &err);
+		if (!queues) { Log("q3cam: no IVRBlockQueue_005 (%d)\n", (int)err); return; }
+		static const char *const paths[2] = { "/xrservice/roomview3d/meshData", "/xrservice/roomview3d/meshLayout" };
+		for (int i = 0; i < 2; i++) {
+			int r = queues->Create(&meshq[i], paths[i], 16, 16, 1, 0);
+			Log("q3cam: block queue %s: %s (%d)\n", paths[i], r == 0 ? "created" : "not created", r);
+			if (r != 0) meshq[i] = 0;
+		}
+	}
+};
+
+static Q3Camera *g_cam = nullptr;
+static void *q3cam_get(Q2Hmd *hmd)
+{
+	if (!g_cam) {
+		if (envi("Q2VR_CAM", -1) == 0) return nullptr;
+		int fd = open(Q3CAM_FEED, 0);
+		bool have = fd >= 0; if (have) close(fd);
+		if (!Q3 && !have && envi("Q2VR_CAM", 0) == 0) return nullptr;
+		g_cam = new Q3Camera();
+		g_cam->hmd = hmd;
+		Log("q3cam: camera component created (%s)\n", have ? "feed present" : "waiting for the feed");
+	}
+	return g_cam;
+}
+static void q3cam_props(Q2Hmd *hmd, PropertyContainerHandle_t c)
+{
+	Q3Camera *cam = (Q3Camera *)q3cam_get(hmd);
+	if (!cam) return;
+	cam->SetProperties(c);
+	cam->CreateMeshQueues();
+}
+static void q3cam_stop() { if (g_cam) g_cam->StopVideoStream(); }
+
 class Q2Provider : public IServerTrackedDeviceProvider {
 public:
 	Q2Hmd *hmd = nullptr;
@@ -1736,6 +2066,7 @@ public:
 	EVRInitError Init(IVRDriverContext *ctx) override
 	{
 		EVRInitError e = VRInitError_None;
+		g_ctx = ctx;
 		g_log = (IVRDriverLog *)ctx->GetGenericInterface(IVRDriverLog_Version, &e);
 		g_host = (IVRServerDriverHost *)ctx->GetGenericInterface(IVRServerDriverHost_Version, &e);
 		g_props = (IVRProperties *)ctx->GetGenericInterface(IVRProperties_Version, &e);

@@ -104,19 +104,24 @@ for slot in (256, 384):
     struct.pack_into('<I', pose, slot, 0x4c54434d)
     assert not g['pointing'](18, ctl)
 def menu(presses, native=None, start=False):
-    """presses: (down, up) times; native: SteamVR toggles this long after a release.  -> (dashboard shown at the end, our calls)"""
-    k = d['Press'](); shown = start; ours = 0; t = 0.0; todo = sorted(u + native for _, u in presses) if native is not None else []
+    """presses: (down, up) times; native: SteamVR toggles this long after a release.  -> (dashboard shown at the end, our calls, passthrough toggles)"""
+    k = d['Press'](); shown = start; ours = 0; passes = 0; t = 0.0; todo = sorted(u + native for _, u in presses) if native is not None else []
     while t < 6:
         while todo and todo[0] <= t: shown = not shown; todo.pop(0)
-        if k.step(t, {'left': False, 'right': any(a <= t < b for a, b in presses)}, shown): shown = not shown; ours += 1
+        r = k.step(t, {'left': False, 'right': any(a <= t < b for a, b in presses)}, shown)
+        if r == 'pass': passes += 1
+        elif r: shown = not shown; ours += 1
         t += .02
-    return shown, ours
+    return shown, ours, passes
 for start in (False, True):
-    assert menu([(1, 1.2)], None, start) == (not start, 1), 'SteamVR does nothing: we do'
-    for delay in (0, .05, .5): assert menu([(1, 1.2)], delay, start) == (not start, 0), 'SteamVR did it: hands off'
-    assert menu([(1, 1.2), (3, 3.2)], None, start) == (start, 2) and menu([(1, 1.2), (3, 3.2)], .1, start) == (start, 0)
-    assert menu([(1, 1.2), (1.5, 1.7)], .1, start) == (start, 0), 'two quick presses'
-    assert menu([(1, 2.5)], None, start) == (start, 0), 'held = recenter'
+    assert menu([(1, 1.2)], None, start) == (not start, 1, 0), 'SteamVR does nothing: we do'
+    for delay in (0, .05, .5): assert menu([(1, 1.2)], delay, start) == (not start, 0, 0), 'SteamVR did it: hands off'
+    assert menu([(1, 1.2), (3, 3.2)], None, start) == (start, 2, 0) and menu([(1, 1.2), (3, 3.2)], .1, start) == (start, 0, 0)
+    assert menu([(1, 1.2), (1.5, 1.7)], .1, start) == (start, 0, 1), 'two quick presses: passthrough, not the dashboard'
+    assert menu([(1, 1.2), (1.5, 1.7)], None, start) == (start, 0, 1), 'two quick presses without SteamVR answering'
+    assert menu([(1, 1.2), (1.6, 1.8)], .1, start) == (start, 0, 0), 'slower than 0.35 s: two dashboard presses'
+    assert menu([(1, 1.2), (1.5, 2.8)], None, start) == (not start, 1, 0) and menu([(1, 1.2), (1.5, 2.8)], .1, start) == (start, 0, 0), 'a held second press is not a double tap'
+    assert menu([(1, 2.5)], None, start) == (start, 0, 0), 'held = recenter'
 # A second hand tapping Menu must not turn a held recenter into a short press.
 for held, tap in [('left', 'right'), ('right', 'left')]:
     k = d['Press']()
@@ -147,8 +152,9 @@ oss[8] = 5; assert d['read_buttons'](oss, True) is None, 'being written'
 # the whole of q2vrdash against a make-believe SteamVR: requests are answered with and without a power menu
 import ctypes as C, time as T
 class Done(BaseException): pass
-def vrdash(ver, menu_ok, opens_on, end=9.0, shows=False, refuse=0, stream=False, press=()):
-    """opens_on: the overlay key SteamVR reacts to (None = never); stream: a PC streams; press: hands that press their menu button, 1 s apart.  -> (ShowDashboard calls, log, files left in /run/q2req)"""
+def vrdash(ver, menu_ok, opens_on, end=9.0, shows=False, refuse=0, stream=False, press=(), taps=(), settings=None):
+    """opens_on: the overlay key SteamVR reacts to (None = never); stream: a PC streams; press: hands that press their menu button, 1 s apart;
+    taps: (hand, time) double taps; settings: a dict for a make-believe IVRSettings.  -> (ShowDashboard calls, log, files left in /run/q2req)"""
     with tempfile.TemporaryDirectory() as tmp:
         tmp = tmp.replace(os.sep, '/'); os.makedirs(tmp + '/tmp/q2vr'); os.makedirs(tmp + '/req'); os.makedirs(tmp + '/proc')
         open(tmp + '/tmp/q2vr/pid', 'w').close(); open(tmp + '/lib.so', 'w').close()
@@ -157,11 +163,13 @@ def vrdash(ver, menu_ok, opens_on, end=9.0, shows=False, refuse=0, stream=False,
         def buttons(t):                                                  # the controllers' shared memory
             struct.pack_into('<I', ctl, 0, ctls[0]); ctls[0] += 2
             for h, at in (('left', 8), ('right', 136)):
-                struct.pack_into('<d', ctl, at + 96, 8.0 * any(x == h and 1003 + i <= t < 1003.2 + i for i, x in enumerate(press)))
+                down = any(x == h and 1003 + i <= t < 1003.2 + i for i, x in enumerate(press)) or \
+                       any(x == h and (a <= t < a + 0.1 or a + 0.2 <= t < a + 0.3) for x, a in taps)
+                struct.pack_into('<d', ctl, at + 96, 8.0 * down)
             with open(tmp + '/dev/shm/q2ctl', 'r+b' if os.path.exists(tmp + '/dev/shm/q2ctl') else 'wb') as f: f.write(ctl)
-        if press: buttons(0)
+        if press or taps: buttons(0)
         if stream: open(tmp + '/dev/shm/quest3-stream.on', 'w').close()
-        clock = [1000.0]; calls = []; shown = [shows]; tries = [0]; sent = []; keep = []; said = []
+        clock = [1000.0]; calls = []; shown = [shows]; tries = [0]; sent = []; roomview = []; keep = []; said = []
         def f(res, args, fn): c = C.CFUNCTYPE(res, *args)(fn); keep.append(c); return C.cast(c, C.c_void_p).value
         def show(k):
             calls.append(k); shown[0] = shown[0] if k is not None and k != opens_on else k is not None
@@ -178,8 +186,11 @@ def vrdash(ver, menu_ok, opens_on, end=9.0, shows=False, refuse=0, stream=False,
         class Fn:
             def __init__(s, fn): s.fn = fn
             def __call__(s, *a): return s.fn(*a)
+        sett = (C.c_void_p * 12)(*[f(C.c_int, (), lambda: 0)] * 12)
+        sett[1] = f(None, (C.c_char_p, C.c_char_p, C.c_bool, C.POINTER(C.c_int)), lambda sec, key, val, err: settings.__setitem__(sec.decode() + '/' + key.decode(), bool(val)))
+        sett[5] = f(C.c_bool, (C.c_char_p, C.c_char_p, C.POINTER(C.c_int)), lambda sec, key, err: settings.get(sec.decode() + '/' + key.decode(), False))
         def iface(name, err):
-            return C.addressof(table) if name == b'FnTable:IVROverlay' + ver.encode() else C.addressof(system) if name == b'FnTable:IVRSystem_026' else C.addressof(edges) if name == b'FnTable:IVRChaperone_004' else (setattr(err._obj, 'value', 105), None)[1]
+            return C.addressof(table) if name == b'FnTable:IVROverlay' + ver.encode() else C.addressof(system) if name == b'FnTable:IVRSystem_026' else C.addressof(edges) if name == b'FnTable:IVRChaperone_004' else C.addressof(sett) if name == b'FnTable:IVRSettings_003' and settings is not None else (setattr(err._obj, 'value', 105), None)[1]
         class Conn:                                                      # SteamVR's web socket: only the page's own message closes the menu
             def __enter__(s): return s
             def __exit__(s, *a): pass
@@ -188,15 +199,16 @@ def vrdash(ver, menu_ok, opens_on, end=9.0, shows=False, refuse=0, stream=False,
                 if b[:1] == b'\x81':
                     n = b[1] & 127; assert b[1] & 128 and n < 126 and len(b) == 6 + n; m = bytes(x ^ b[2 + i % 4] for i, x in enumerate(b[6:]))
                     head, box, body = m.split(b' ', 2); assert head == b'mailbox_send'
-                    sent.append(json.loads(body)['type'])
+                    msg = json.loads(body); sent.append(msg['type'])
                     if box == b'vrwebui_dashboard': shown[0] = False
+                    elif box == b'vrcompositor_systemlayer': assert msg['type'] == 'set_camera_roomview_enabled'; roomview.append(msg['enabled'])
                     else: assert box == b'svl/client'
                 else: assert b'Origin: http://127.0.0.1:27062\r\n' in b and b.endswith(b'\r\n\r\n')
         sk = types.SimpleNamespace(create_connection=lambda *a: Conn())
         lib = types.SimpleNamespace(VR_InitInternal2=Fn(lambda *a: 1), VR_GetGenericInterface=Fn(iface), VR_ShutdownInternal=Fn(lambda: None))
         def sleep(n):
             clock[0] += n
-            if press: buttons(clock[0])
+            if press or taps: buttons(clock[0])
             if not press and 1002 <= clock[0] < 1002 + n: Path(tmp + '/req/menu').write_text('2 dash\n')
             if clock[0] > 1000 + end: raise Done
         # Substitute only original paths. On Linux the replacement itself starts with /tmp/.
@@ -218,7 +230,7 @@ def vrdash(ver, menu_ok, opens_on, end=9.0, shows=False, refuse=0, stream=False,
             else: del sys.modules['socket']
             if uid: os.getuid = uid
             else: del os.getuid
-        vrdash.sent = sent; return calls, ''.join(said), sorted(os.listdir(tmp + '/req'))
+        vrdash.sent = sent; vrdash.roomview = roomview; return calls, ''.join(said), sorted(os.listdir(tmp + '/req'))
 for ver in API:
     for menu_ok in (True, False):
         calls, said, left = vrdash(ver, menu_ok, b'')
@@ -236,6 +248,15 @@ for stream in (False, True):
     calls, said, left = vrdash('_028', True, b'', stream=stream, press=('left', 'none', 'right')); assert (calls, vrdash.sent) == ([b''], [H]), (stream, calls, vrdash.sent, said)
 calls, said, left = vrdash('_028', True, b'', stream=True, press=('none',), shows=True); assert (calls, vrdash.sent) == ([], [H]), (calls, vrdash.sent, said)
 assert [x.split(': ', 1)[1] for x in said.splitlines() if 'edges' in x] == ['SteamVR shows the edges of the play area: no', 'SteamVR shows the edges of the play area: yes'], said
+# double tap of the Oculus / Menu button: SteamVR's room view on or off (the message the dashboard's room view button sends)
+for hand in ('right', 'left'):
+    calls, said, left = vrdash('_028', True, b'', taps=((hand, 1003.0),))
+    assert vrdash.roomview == [True] and 'passthrough on (room view enabled 1)' in said and calls == [b''] and vrdash.sent == ['set_camera_roomview_enabled'], (hand, vrdash.roomview, calls, vrdash.sent, said)
+calls, said, left = vrdash('_028', True, b'', taps=(('right', 1003.0), ('right', 1005.0)))
+assert vrdash.roomview == [True, False] and 'passthrough off (room view enabled 0)' in said and calls == [b''], (vrdash.roomview, calls, said)
+# the button state is logged when it changes (so a missed press shows up in vrdash.txt)
+calls, said, left = vrdash('_028', True, b'', taps=(('right', 1003.0),))
+assert 'buttons right (seq ' in said and 'buttons none (seq ' in said, said
 # Meta's tracking stops when its watchdog finds one of these words in the kernel log: q2fw must not print them
 fw = init.split("<<'Q2FW_EOF'", 1)[1].split('\nQ2FW_EOF\n', 1)[0]; got = []
 class Kmsg:
