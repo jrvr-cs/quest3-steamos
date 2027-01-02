@@ -19,7 +19,7 @@ pub struct CheckRequest {
     generation: u64,
 }
 
-/// Root access and bootloader lock state, each read with one fixed, read-only
+/// Bootloader lock state, read with one fixed, read-only
 /// ADB command (see src/adb.rs). Replaces a prior firmware-build allowlist
 /// check; nothing here writes to the device.
 #[derive(Default)]
@@ -28,7 +28,6 @@ enum CheckState {
     Idle,
     Reading,
     Done {
-        root: bool,
         unlocked: bool,
     },
     Failed(String),
@@ -112,9 +111,9 @@ impl State {
                 gui::show(ui, Page::Checks);
                 return self.begin_device_check(ui);
             }
-            // Root and bootloader unlock confirmed: show the planned pipeline.
+            // Bootloader unlock confirmed: show the planned pipeline.
             // Nothing downloads or writes anything yet; see src/install.rs.
-            Page::Checks if matches!(self.check, CheckState::Done { root: true, unlocked: true }) =>
+            Page::Checks if matches!(self.check, CheckState::Done { unlocked: true }) =>
             {
                 gui::show(ui, Page::Installing);
                 ui.global::<App>().set_flash(
@@ -150,7 +149,7 @@ impl State {
         &mut self,
         ui: &Main,
         request: &CheckRequest,
-        result: Result<(bool, bool), String>,
+        result: Result<bool, String>,
     ) {
         // A result from before a disconnect or a different selection cannot pass this check.
         if request.generation != self.generation
@@ -160,7 +159,7 @@ impl State {
             return;
         }
         self.check = match result {
-            Ok((root, unlocked)) => CheckState::Done { root, unlocked },
+            Ok(unlocked) => CheckState::Done { unlocked },
             Err(error) => CheckState::Failed(error),
         };
         self.render(ui);
@@ -264,55 +263,27 @@ impl State {
         app.set_connection_status(title.into());
         app.set_connection_detail(detail.clone().into());
         app.set_message(detail.into());
-        let (root_value, root_ok, unlock_value, unlock_ok, busy, check_error) = match &self.check {
-            CheckState::Idle => (
-                "Not checked".to_string(),
+        let (unlock_value, unlock_ok, busy, check_error) = match &self.check {
+            CheckState::Idle => ("Not checked", false, false, String::new()),
+            CheckState::Reading => ("Reading…", false, true, String::new()),
+            CheckState::Done { unlocked: true } => ("Unlocked", true, false, String::new()),
+            CheckState::Done { unlocked: false } => (
+                "Locked",
                 false,
-                "Not checked".to_string(),
                 false,
-                false,
-                String::new(),
-            ),
-            CheckState::Reading => (
-                "Reading…".to_string(),
-                false,
-                "Reading…".to_string(),
-                false,
-                true,
-                String::new(),
-            ),
-            CheckState::Done { root, unlocked } => (
-                if *root { "Rooted" } else { "Not rooted" }.to_string(),
-                *root,
-                if *unlocked { "Unlocked" } else { "Locked" }.to_string(),
-                *unlocked,
-                false,
-                if *root && *unlocked {
-                    String::new()
-                } else {
-                    format!(
-                        "This headset is {}. Continuing requires both root access and an unlocked bootloader.",
-                        match (*root, *unlocked) {
-                            (false, false) => "neither rooted nor bootloader-unlocked",
-                            (false, true) => "not rooted",
-                            (true, false) => "not bootloader-unlocked",
-                            (true, true) => unreachable!(),
-                        }
-                    )
-                },
+                "This headset's bootloader is locked. Continuing requires an unlocked bootloader."
+                    .to_string(),
             ),
             CheckState::Failed(error) => (
-                "Could not read".to_string(),
-                false,
-                "Could not read".to_string(),
+                "Could not read",
                 false,
                 false,
                 format!(
-                    "Could not check root access and bootloader lock state: {error} Check the headset's ADB connection and try again."
+                    "Could not check the bootloader lock state: {error} Check the headset's ADB connection and try again."
                 ),
             ),
         };
-        let ready = matches!(self.check, CheckState::Done { root: true, unlocked: true });
+        let ready = matches!(self.check, CheckState::Done { unlocked: true });
         app.set_checks_blocked(!check_error.is_empty());
         app.set_checks_error(check_error.into());
         app.set_device_ready(ready);
@@ -335,14 +306,6 @@ impl State {
                 }
                 .into(),
                 ok: selected.is_some(),
-                ..Default::default()
-            },
-            CheckLine {
-                name: "Root access".into(),
-                value: root_value.into(),
-                ok: root_ok,
-                busy,
-                info: true,
                 ..Default::default()
             },
             CheckLine {
@@ -452,10 +415,7 @@ pub fn start(ui: &Main, config: adb::Config) -> Monitor {
             }
             if let Request::Check(request) = request {
                 let result = if check_ready {
-                    adb::read_root(server, &request.serial).and_then(|root| {
-                        adb::read_bootloader_unlocked(server, &request.serial)
-                            .map(|unlocked| (root, unlocked))
-                    })
+                    adb::read_bootloader_unlocked(server, &request.serial)
                 } else {
                     Err("The selected headset is no longer connected and authorized.".to_string())
                 };

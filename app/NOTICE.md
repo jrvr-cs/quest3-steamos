@@ -24,8 +24,8 @@ Local changes:
 - Welcome illustration replaces the original film with the same generic headset SVG.
 - Rust UI controller, command-line page selection, and headless gallery.
 - Live ADB detection with long-list metadata, background polling and stable device selection.
-- Root and bootloader-unlock checks each read one fixed, read-only shell command
-  (`su -c id`, `getprop ro.boot.flash.locked`); no firmware-build allowlist.
+- Bootloader-unlock check reads one fixed, read-only shell command
+  (`getprop ro.boot.flash.locked`); no firmware-build allowlist.
 - Normal launches use live detection; --preview retains the sample-data gallery.
 - Native desktop packaging; no embedded adb, fastboot, or installer payload.
 - No install pipeline is defined yet (src/install.rs); the Installing page only shows a
