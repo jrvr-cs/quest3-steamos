@@ -3667,6 +3667,26 @@ json.dump(new, open(new_p, 'w'), indent=3, sort_keys=True)
 print(kept)
 Q2MERGE_EOF
 fi
+# Quest 3: the colour cameras as SteamVR's own camera (q2hmd's IVRCameraComponent, fed by the island's q3camlive3):
+# room view / passthrough on, the play area drawn over it, opaque.  Defaults only: a camera section the user already has
+# (turned off in SteamVR's settings, another style) is kept by the merge above and left alone.
+if [ -e /etc/quest3 ]; then
+  python3 - "$CFG/steamvr.vrsettings" <<'Q2CAM_EOF' 2>&1 | while IFS= read -r l; do L "camera: $l"; done
+import json, sys
+p = sys.argv[1]
+try: s = json.load(open(p))
+except Exception as e: print('settings not readable (%s)' % e); sys.exit(0)
+cam = s.get('camera')
+if isinstance(cam, dict) and 'enableCamera' in cam: print('settings already chosen by the user, left alone'); sys.exit(0)
+cam = dict(cam) if isinstance(cam, dict) else {}
+for k, v in (('enableCamera', True), ('roomView', 2), ('roomViewStyle', 4), ('enableCameraForCollisionBounds', True),
+             ('enableConstructRoomView', True), ('showOnController', False), ('AllowBubbleInImmersiveApps', True)):
+    cam.setdefault(k, v)
+s['camera'] = cam
+json.dump(s, open(p, 'w'), indent=3, sort_keys=True)
+print('passthrough on: room view, play area over it (camera.enableCamera, roomView 2, roomViewStyle 4)')
+Q2CAM_EOF
+fi
 # desk-446/447: VR games render fewer pixels, each as measured (/var/lib/q2/gamescale: a fixed %, 100 = off).  Someone who set vrscale already chose
 GSC=$(cat /var/lib/q2/gamescale 2>/dev/null | tr -cd 0-9 | head -c 3); [ -n "$GSC" ] || { GSC=auto; [ "$SSCALE" = 1.0 ] || GSC=100; }
 GT=/var/lib/q2/gametune; mkdir -p $GT; chown $U $GT   # as the user: q2vrdash, which measures, runs as one too
@@ -4952,7 +4972,9 @@ Q2PRELOAD_EOF
   cat > $NR/usr/bin/q2vrdash <<'Q2VRDASH_EOF'
 #!/usr/bin/python3
 # q2vrdash - the Quest 2 Oculus button (right) / Menu button (left) opens and closes the SteamVR dashboard.
-# Short press toggles; holding it 1.2 s still recenters (head tracker).
+# Short press toggles; holding it 1.2 s still recenters (head tracker).  Double tap (two short presses within 0.35 s)
+# turns SteamVR's room view (vrcompositor's passthrough, the Quest 3's colour cameras through q2hmd) on or off with the
+# same message the dashboard's own room view button sends to the system layer (vrcompositor_systemlayer).
 # Runs as the SteamVR user in SteamVR's own environment while VR runs (started by q2vrtest).  It is a small OpenVR
 # overlay client (the same call the Quest 1 port's vrdash tool uses: IVROverlay::ShowDashboard), triggered by the
 # buttons in /dev/shm/q2ctl or q2ossdk - so it works whatever SteamVR's controller bindings say.
@@ -5026,16 +5048,23 @@ def read_buttons(mm, oss):
 
 class Press:
     """When the dashboard needs our help, no I/O (tools/test_q2buttons.py runs it on a PC)."""
-    def __init__(s): s.down = {}; s.at = {}; s.want = s.seen = False; s.due = None
+    def __init__(s): s.down = {}; s.at = {}; s.want = s.seen = False; s.due = None; s.up = {}; s.dbl = {}
     def step(s, now, btn, visible):
-        # -> the hand whose short press SteamVR has not answered, or None
+        # -> the hand whose short press SteamVR has not answered, 'pass' for a double tap (passthrough), or None
+        out = None
         for h, d in btn.items():
             if d and not s.down.get(h):
                 s.at[h] = now
+                s.dbl[h] = now - s.up.get(h, -9) < 0.35      # a second press right after the last short one
                 if not s.due: s.want = s.seen
             # short press (released within 1 s) toggles; holding 1.2 s stays "recenter" (done by the head tracker)
-            if not d and s.down.get(h) and now - s.at[h] < 1.0: s.want = not s.want; s.due = (now + 0.8, h)
+            if not d and s.down.get(h) and now - s.at[h] < 1.0:
+                if s.dbl.get(h):                             # double tap: passthrough on/off, the dashboard stays as it was
+                    s.dbl[h] = False; s.up[h] = -9; s.want = not s.want; s.due = None; out = 'pass'
+                else:
+                    s.want = not s.want; s.due = (now + 0.8, h); s.up[h] = now
             s.down[h] = d
+        if out: return out
         if s.due and now >= s.due[0]:
             h = s.due[1]; s.due = None
             if visible != s.want: return h
@@ -5264,6 +5293,24 @@ GAME = '/sys/fs/cgroup/system.slice/q2-apk-game.service'
 def menu_button(hand):
     if hand == 'left' and os.path.exists(GAME): return   # an Android game's own button
     toggle('%s button, no answer from SteamVR' % hand)
+ROOMVIEW = b'vrcompositor_systemlayer'
+roomview_on = False
+def roomview(on):
+    # the message the dashboard's own "Toggle Room View" button sends: vrclient's IVROverlayInternal::SetCameraRoomViewEnabled
+    # builds {"type":"set_camera_roomview_enabled","enabled":<bool>} for the vrcompositor system layer's mailbox
+    mailbox(ROOMVIEW, b'{"type":"set_camera_roomview_enabled","enabled":%s}' % (b'true' if on else b'false'))
+def passthrough():
+    # Double tap of the Oculus / Menu button: SteamVR's room view on or off.  The room view is its own switch (not
+    # camera.enableCamera, which stays on): vrcompositor draws the Quest 3's colour cameras, which q2hmd gives it as its
+    # camera, only while the room view is on.  The state is tracked here; the dashboard's room view button flips the same one.
+    global roomview_on
+    on = not roomview_on
+    try:
+        roomview(on)
+        roomview_on = on
+        log('passthrough %s (room view enabled %d)' % ('on' if on else 'off', on))
+    except OSError as e:
+        log('passthrough: mailbox failed (%s)' % e)
 # Steam's own overlays in VR mode; asked for by name only if they exist
 STEAM_KEYS = (b'valve.steam.gamepadui.main', b'valve.steam.bigpicture', b'valve.steam.desktop', b'valve.steam.gamepadui.fallback')
 opening = Opening(); find = ovl(0, i32, ctypes.c_char_p, ctypes.POINTER(u64))
@@ -5649,7 +5696,7 @@ t_timing = t_tune = time.time()
 try: tuner = make_tuner()
 except Exception as e: tuner = None; log('no measuring of games: %s' % e)
 
-mm = None; oss = False; press = Press(); count = None; fresh = 0.0; asked = request()[0]; beat = 0.0; streams = None
+mm = None; oss = False; press = Press(); count = None; fresh = 0.0; asked = request()[0]; beat = 0.0; streams = None; last_btn = None
 tick = 0; stream = seen = False
 def step():
     # everything but the buttons
@@ -5744,9 +5791,11 @@ while True:
     b = read_buttons(mm, oss) if mm else None
     if b:
         now = time.time()
+        if b[1] != last_btn: last_btn = b[1]; log('buttons %s (seq %d)' % ('+'.join(h for h in HANDS if b[1][h]) or 'none', b[0]))
         if slow or press.due or any(b[1].values()): seen = visible()
         hand = press.step(now, b[1], seen)
-        if hand: menu_button(hand)
+        if hand == 'pass': passthrough()
+        elif hand: menu_button(hand)
         if streams and any(b[1].values()): streams = 0
         if b[0] != count: count = b[0]; fresh = now
     if mm and time.time() - fresh > 2: mm = None                  # nothing new: the tracker may have made a new file
