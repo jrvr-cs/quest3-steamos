@@ -1,0 +1,377 @@
+#!/usr/bin/python3
+import base64
+import ctypes as C
+import os
+from pathlib import Path
+import re
+import socket
+import struct
+import sys
+import time
+import zipfile
+
+HOME = Path(os.environ.get("HOME", "/home/steamos"))
+ASK = Path(os.environ.get("XDG_RUNTIME_DIR", "/run/user/1000")) / "quest3-page"
+SAID = Path("/run/quest3-page/said")
+SLICE = Path("/sys/fs/cgroup/system.slice")
+ALIVE = Path("/tmp/q3svr/pid")
+OPENVR = "/opt/steamvr/bin/linuxarm64/libopenvr_api.so"
+KEY = b"local.quest3.apps"
+W, H = 1440, 900
+COLUMNS, ROWS = 4, 2
+BACK, TILE, DIM, BLUE, RED, TEXT, SOFT = "171d25", "23262e", "1c2027", "1a9fff", "c6403b", "ffffff", "9aa7b5"
+ICON = re.compile(r"(?:^|/)(?:app_icon|ic_launcher|ic_launcher_round|icon)\.png$")
+
+
+def say(*words):
+    sys.stdout.write("quest3-page: " + " ".join(str(x) for x in words).strip() + "\n")
+    sys.stdout.flush()
+
+
+def apps(home=HOME):
+    found = []
+    for folder, inside, files in os.walk(home):
+        deep = len(Path(folder).relative_to(home).parts)
+        inside[:] = [x for x in inside if deep < 2 and not x.startswith(".") and not (Path(folder) == home / "Applications" and x.startswith("q3s-"))]
+        found += [Path(folder) / x for x in files if x.lower().endswith(".apk") and x.isprintable() and os.path.isfile(os.path.join(folder, x))]
+    return sorted(found, key=lambda x: (x.name.lower(), str(x)))
+
+
+def name_of(file):
+    return " ".join(re.sub(r"\.apk$", "", file, flags=re.I).replace("_", " ").split()) or file
+
+
+def icon_of(path):
+    try:
+        with zipfile.ZipFile(path) as apk:
+            fits = [x for x in apk.infolist() if ICON.search(x.filename) and 64 < x.file_size < 4 << 20]
+            if not fits:
+                return None
+            data = apk.read(max(fits, key=lambda x: x.file_size))
+    except (OSError, ValueError, RuntimeError, NotImplementedError, zipfile.BadZipFile):
+        return None
+    if data[:8] != b"\x89PNG\r\n\x1a\n" or max(struct.unpack_from(">II", data, 16)) > 1024:
+        return None
+    return data
+
+
+def status(lines, runs, busy):
+    begun = [n for n, x in enumerate(lines) if x.startswith("starting ")]
+    file = lines[begun[-1]][9:].split(", the first time", 1)[0] if begun else ""
+    name = name_of(file) if file else "The app"
+    last = ""
+    for line in lines:
+        if re.match(r"starting |Android starts|the app opened|the app is in VR|it runs|it ended|it did not start|stopped|No app called|Something is missing", line):
+            last = line
+    wrong = [x for x in lines if re.search(r" is missing|is off$| does not run|do not work", x) and not x.startswith("Something")]
+    if runs or busy:
+        if last.startswith("starting "):
+            return f"{name} starts. The first time takes up to 5 minutes.", file
+        if last.startswith("Android starts"):
+            return f"{name}: Android starts.", file
+        if last.startswith("the app opened"):
+            return f"{name} is open and goes into VR.", file
+        if last.startswith("it runs, but"):
+            return f"{name} runs, but did not go into VR.", file
+        if last.startswith(("the app is in VR", "it runs")):
+            return f"{name} runs.", file
+        return ("An app runs.", "") if runs else ("One moment.", "")
+    if last.startswith("Something is missing"):
+        return wrong[0][0].upper() + wrong[0][1:] if wrong else "Something for Android apps is missing.", ""
+    if last.startswith("it ended after"):
+        return f"{name} ended after {last[15:]}", ""
+    if last.startswith("it did not start"):
+        return f"{name} did not start{last[16:]}", ""
+    if last.startswith("No app called"):
+        return "This app is no longer there.", ""
+    return "Choose an app.", ""
+
+
+class Page:
+    def __init__(self, home=HOME, ask=ASK, said=SAID, units=SLICE):
+        self.home, self.ask, self.said, self.units = home, ask, said, units
+        self.files, self.first, self.looked, self.icons = [], 0, -99, {}
+        self.text, self.active, self.on = "", "", False
+        self.pressed = None
+        self.entered = False
+
+    def look(self, now):
+        if now - self.looked >= 5:
+            self.looked = now
+            self.files = apps(self.home)
+            if self.first >= len(self.files):
+                self.first = 0
+        try:
+            lines = self.said.read_text(errors="replace").splitlines()[-60:]
+        except OSError:
+            lines = []
+        runs, busy = ((self.units / f"{x}.service").exists() for x in ("q3s-apk-game", "quest3-page-start"))
+        text, file = status(lines, runs, busy)
+        on = runs or busy
+        if self.pressed:
+            what, name, since, old = self.pressed
+            if what == "start" and now - since < 15 and lines == old:
+                text, file, on = f"{name_of(name)} starts.", name, True
+            elif what == "stop" and now - since < 40 and on:
+                text = "The app is being closed."
+            else:
+                self.pressed = None
+        entered = on and any(x.startswith("the app is in VR") for x in lines)
+        new, self.entered = entered and not self.entered, entered
+        self.text, self.active, self.on, self.lines = text, file, on, lines
+        return new
+
+    def places(self):
+        out = []
+        for n, file in enumerate(self.files[self.first:self.first + COLUMNS * ROWS]):
+            out.append((50 + n % COLUMNS * 340, 130 + n // COLUMNS * 290, 320, 270, ("start", file)))
+        if len(self.files) > COLUMNS * ROWS:
+            out += [(970, 34, 200, 70, ("turn", -1)), (1190, 34, 200, 70, ("turn", 1))]
+        if self.on:
+            out.append((1130, 735, 260, 115, ("stop", None)))
+        return out
+
+    def press(self, x, y, now):
+        for left, top, wide, high, (what, value) in self.places():
+            if not (left <= x < left + wide and top <= y < top + high):
+                continue
+            if what == "turn":
+                step = COLUMNS * ROWS
+                pages = (len(self.files) + step - 1) // step
+                self.first = (self.first // step + value) % pages * step
+            elif what == "start" and not self.on:
+                self.send("start", value, now)
+            elif what == "stop" and not (self.pressed and self.pressed[0] == "stop"):
+                self.send("stop", None, now)
+            return
+
+    def send(self, what, file, now):
+        new = self.ask.with_name(self.ask.name + ".new")
+        new.write_text(f"{what}\n{file or ''}\n", encoding="utf-8")
+        os.replace(new, self.ask)
+        self.pressed = (what, file.name if file else "", now, self.lines)
+        say("asked:", what, file.name if file else "")
+
+    def seen(self):
+        return self.text, self.active, self.on, self.first, tuple(self.files)
+
+    def icon(self, file):
+        try:
+            mark = (str(file), file.stat().st_mtime_ns)
+        except OSError:
+            return None
+        if mark not in self.icons:
+            self.icons[mark] = icon_of(file)
+        return self.icons[mark]
+
+    def draw(self, board):
+        def fit(text, size, most, bold=False):
+            if board.width(text, size, bold) <= most:
+                return text
+            while text and board.width(text + "\u2026", size, bold) > most:
+                text = text[:-1]
+            return text.rstrip() + "\u2026"
+        board.box(0, 0, W, H, BACK)
+        board.text(50, 88, "Android apps", 46, TEXT, True)
+        if len(self.files) > COLUMNS * ROWS:
+            step = COLUMNS * ROWS
+            board.text(790, 82, f"{self.first // step + 1} of {(len(self.files) + step - 1) // step}", 30, SOFT)
+        if not self.files:
+            board.text(50, 210, "No apps found.", 36, TEXT)
+            board.text(50, 265, "Put .apk files into your Downloads folder. They show up here by themselves.", 30, SOFT)
+        for left, top, wide, high, (what, value) in self.places():
+            if what == "turn":
+                board.box(left, top, wide, high, TILE, 12)
+                label = "Back" if value < 0 else "Next"
+                board.text(left + (wide - board.width(label, 30)) / 2, top + 46, label, 30, TEXT)
+            elif what == "stop":
+                board.box(left, top, wide, high, RED, 14)
+                board.text(left + (wide - board.width("Stop", 38, True)) / 2, top + 71, "Stop", 38, TEXT, True)
+            else:
+                mine = self.on and value.name == self.active
+                board.box(left, top, wide, high, BLUE if mine else DIM if self.on else TILE, 16)
+                name = name_of(value.name)
+                picture = self.icon(value)
+                if not picture or not board.picture(picture, left + 96, top + 32, 128):
+                    board.box(left + 96, top + 32, 128, 128, "3d4450", 24)
+                    letter = name[0].upper()
+                    board.text(left + 160 - board.width(letter, 70, True) / 2, top + 121, letter, 70, TEXT, True)
+                label = fit(name, 28, wide - 36)
+                board.text(left + (wide - board.width(label, 28)) / 2, top + 215, label, 28, SOFT if self.on and not mine else TEXT)
+        board.box(50, 735, 1060 if self.on else 1340, 115, TILE, 14)
+        board.text(80, 805, fit(self.text, 32, 1000 if self.on else 1280), 32, TEXT)
+
+
+class Board:
+    def __init__(self, wide, high):
+        self.lib = lib = C.CDLL("libcairo.so.2")
+        self.wide, self.high = wide, high
+        self.reader = C.CFUNCTYPE(C.c_int, C.c_void_p, C.POINTER(C.c_ubyte), C.c_uint)
+        for name, back, *types in (("image_surface_create", C.c_void_p, C.c_int, C.c_int, C.c_int), ("create", C.c_void_p, C.c_void_p), ("image_surface_get_data", C.POINTER(C.c_ubyte), C.c_void_p),
+                                   ("image_surface_create_from_png_stream", C.c_void_p, self.reader, C.c_void_p), ("surface_status", C.c_int, C.c_void_p), ("image_surface_get_width", C.c_int, C.c_void_p), ("image_surface_get_height", C.c_int, C.c_void_p),
+                                   ("text_extents", None, C.c_void_p, C.c_char_p, C.c_void_p), ("show_text", None, C.c_void_p, C.c_char_p), ("select_font_face", None, C.c_void_p, C.c_char_p, C.c_int, C.c_int),
+                                   ("set_source_surface", None, C.c_void_p, C.c_void_p, C.c_double, C.c_double), ("arc", None, C.c_void_p, *[C.c_double] * 5), ("set_source_rgb", None, C.c_void_p, *[C.c_double] * 3),
+                                   ("rectangle", None, C.c_void_p, *[C.c_double] * 4), ("set_font_size", None, C.c_void_p, C.c_double), ("move_to", None, C.c_void_p, C.c_double, C.c_double), ("translate", None, C.c_void_p, C.c_double, C.c_double),
+                                   ("scale", None, C.c_void_p, C.c_double, C.c_double), *((x, None, C.c_void_p) for x in ("fill", "clip", "paint", "save", "restore", "new_path", "close_path", "surface_flush", "surface_destroy"))):
+            call = getattr(lib, "cairo_" + name)
+            call.restype, call.argtypes = back, types
+            setattr(self, "c_" + name, call)
+        self.surface = self.c_image_surface_create(0, wide, high)
+        if self.c_surface_status(self.surface):
+            raise RuntimeError("no picture to draw on")
+        self.at = self.c_create(self.surface)
+
+    def colour(self, value):
+        self.c_set_source_rgb(self.at, *(int(value[n:n + 2], 16) / 255 for n in (0, 2, 4)))
+
+    def outline(self, x, y, wide, high, round_by):
+        self.c_new_path(self.at)
+        if not round_by:
+            self.c_rectangle(self.at, x, y, wide, high)
+            return
+        half = 1.5707963267948966
+        for n, (a, b) in enumerate(((x + wide - round_by, y + round_by), (x + wide - round_by, y + high - round_by), (x + round_by, y + high - round_by), (x + round_by, y + round_by))):
+            self.c_arc(self.at, a, b, round_by, (n - 1) * half, n * half)
+        self.c_close_path(self.at)
+
+    def box(self, x, y, wide, high, colour, round_by=0):
+        self.colour(colour)
+        self.outline(x, y, wide, high, round_by)
+        self.c_fill(self.at)
+
+    def font(self, size, bold):
+        self.c_select_font_face(self.at, b"Noto Sans", 0, int(bold))
+        self.c_set_font_size(self.at, size)
+
+    def width(self, text, size, bold=False):
+        self.font(size, bold)
+        out = (C.c_double * 6)()
+        self.c_text_extents(self.at, text.encode("utf-8", "replace"), out)
+        return out[4]
+
+    def text(self, x, y, text, size, colour, bold=False):
+        self.font(size, bold)
+        self.colour(colour)
+        self.c_move_to(self.at, x, y)
+        self.c_show_text(self.at, text.encode("utf-8", "replace"))
+
+    def picture(self, data, x, y, size):
+        at = [0]
+
+        def read(_, to, count):
+            part = data[at[0]:at[0] + count]
+            at[0] += count
+            if len(part) < count:
+                return 10
+            C.memmove(to, part, count)
+            return 0
+        image = self.c_image_surface_create_from_png_stream(self.reader(read), None)
+        good = not self.c_surface_status(image)
+        if good:
+            wide, high = self.c_image_surface_get_width(image), self.c_image_surface_get_height(image)
+            self.c_save(self.at)
+            self.outline(x, y, size, size, 24)
+            self.c_clip(self.at)
+            self.c_translate(self.at, x, y)
+            self.c_scale(self.at, size / wide, size / high)
+            self.c_set_source_surface(self.at, image, 0, 0)
+            self.c_paint(self.at)
+            self.c_restore(self.at)
+        self.c_surface_destroy(image)
+        return good
+
+    def pixels(self):
+        self.c_surface_flush(self.surface)
+        data = bytearray(C.string_at(self.c_image_surface_get_data(self.surface), self.wide * self.high * 4))
+        data[0::4], data[2::4] = data[2::4], data[0::4]
+        return data
+
+
+class Overlay:
+    def __init__(self):
+        lib = C.CDLL(OPENVR)
+        problem = C.c_int()
+        lib.VR_InitInternal2(C.byref(problem), 2, None)
+        if problem.value:
+            sys.exit(f"SteamVR answers {problem.value}")
+        lib.VR_GetGenericInterface.restype = C.c_void_p
+        table = lib.VR_GetGenericInterface(b"FnTable:IVROverlay_028", C.byref(problem))
+        if not table or problem.value:
+            sys.exit(f"SteamVR has no IVROverlay_028: {problem.value}")
+        table = C.cast(table, C.POINTER(C.c_void_p))
+        handle, number, place = C.c_uint64, C.c_uint32, C.c_void_p
+        call = lambda n, back, *types: C.CFUNCTYPE(back, *types)(table[n])
+        self.lib, self.page, self.small = lib, handle(), handle()
+        self.check("page", call(67, number, C.c_char_p, C.c_char_p, place, place)(KEY, b"Android apps", C.byref(self.page), C.byref(self.small)))
+        self.check("width", call(22, number, handle, C.c_float)(self.page, 1.64))
+        self.check("laser", call(50, number, handle, number)(self.page, 1))
+        self.check("scale", call(52, number, handle, place)(self.page, (C.c_float * 2)(W, H)))
+        self.open, self.chosen = call(68, C.c_bool), call(69, C.c_bool, handle)
+        self.poll, self.raw = call(48, C.c_bool, handle, place, number), call(62, number, handle, place, number, number, number)
+
+    def check(self, what, answer):
+        if answer:
+            sys.exit(f"{what}: SteamVR answers {answer}")
+
+    def visible(self):
+        return self.open() and self.chosen(self.page)
+
+    def show(self, board, small=False):
+        data = board.pixels()
+        self.check("picture", self.raw(self.small if small else self.page, (C.c_ubyte * len(data)).from_buffer(data), board.wide, board.high, 4))
+
+    def presses(self):
+        event = C.create_string_buffer(128)
+        while self.poll(self.page, event, 64):
+            kind, = struct.unpack_from("<I", event)
+            if kind == 700:
+                sys.exit()
+            if kind == 301:
+                x, y = struct.unpack_from("<ff", event, 12)
+                yield x, H - y
+
+
+def close_menu():
+    try:
+        with socket.create_connection(("127.0.0.1", 27062), 1) as line:
+            line.sendall(b"GET / HTTP/1.1\r\nHost: 127.0.0.1:27062\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: " + base64.b64encode(os.urandom(16)) + b"\r\nOrigin: http://127.0.0.1:27062\r\n\r\n")
+            if b" 101 " not in line.recv(600):
+                raise OSError("not accepted")
+            words, mask = b'mailbox_send vrwebui_dashboard {"type":"hide_dashboard_requested","reason":"quest3"}', os.urandom(4)
+            line.sendall(bytes([0x81, 0x80 | len(words)]) + mask + bytes(x ^ mask[n % 4] for n, x in enumerate(words)))
+            time.sleep(0.1)
+    except OSError as problem:
+        say("the menu stays open:", problem)
+
+
+def main():
+    overlay, board, page = Overlay(), Board(W, H), Page()
+    sign = Board(128, 128)
+    sign.box(0, 0, 128, 128, "3ddc84", 28)
+    for x, y in ((28, 28), (70, 28), (28, 70), (70, 70)):
+        sign.box(x, y, 30, 30, TEXT, 7)
+    overlay.show(sign, True)
+    page.look(time.monotonic())
+    page.draw(board)
+    overlay.show(board)
+    shown, was = page.seen(), False
+    say("the page is in the menu,", len(page.files), "apps")
+    while ALIVE.exists():
+        visible = overlay.visible()
+        for x, y in overlay.presses():
+            if visible:
+                page.press(x, y, time.monotonic())
+        if visible and not was:
+            page.looked = -99
+        was = visible
+        if page.look(time.monotonic()) and overlay.open():
+            close_menu()
+        if visible and page.seen() != shown:
+            shown = page.seen()
+            page.draw(board)
+            overlay.show(board)
+        time.sleep(0.05 if visible else 0.4)
+
+
+if __name__ == "__main__":
+    main()

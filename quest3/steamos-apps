@@ -139,6 +139,20 @@ start() {
   tell
   say "it runs, 'apk stop' ends it"
 }
+ask() {
+  local file=${APPS_ASK:-/run/user/1000/quest3-page} words what=()
+  mapfile -t words < <(as_user timeout 5 head -c 4096 "$file" 2>/dev/null)
+  rm -f "$file"
+  case ${words[0]:-} in
+    start) [[ "${words[1]:-}" == "$home"/* ]] && what=(start "${words[1]}") ;;
+    stop) what=(stop) ;;
+  esac
+  [ ${#what[@]} -gt 0 ] || { say "the page in the menu asked for something unknown"; return 1; }
+  say "the page in the menu asks: ${what[*]##*/}"
+  mkdir -p /run/quest3-page
+  systemctl stop quest3-page-start 2>/dev/null
+  systemd-run --quiet --collect --unit=quest3-page-start -p StandardOutput=truncate:/run/quest3-page/said /usr/bin/apk "${what[@]}"
+}
 [ "$(id -u)" = 0 ] || [ -n "$APPS_HOME" ] || exec sudo "$0" "$@"
 case ${1:-} in
   check) check ;;
@@ -154,6 +168,7 @@ case ${1:-} in
     ;;
   start) [ -n "${2:-}" ] || { echo "apk start NAME"; exit 1; }; start "$2" "${3:-}" ;;
   stop) package=$(sed -n 's/^extra data: .* for //p' /tmp/quest3-apps.start 2>/dev/null); ! systemctl is-active -q $unit || tell; systemctl stop $unit 2>/dev/null; say "stopped" ;;
+  ask) ask ;;
   hands) hands "${2:-}" "${3:-}" ;;
   log) package=$(sed -n 's/^extra data: .* for //p' /tmp/quest3-apps.start 2>/dev/null); tell; echo "The details are in the log." ;;
   *)
@@ -164,6 +179,7 @@ case ${1:-} in
     echo "apk stop         ends it"
     echo "apk hands        the angle of the hands in old VR games, works at once"
     echo
+    echo "Without commands: the page 'Android apps' in the SteamVR menu lists and starts them."
     echo "A game with extra data: put its .obb files beside its .apk, in the same folder."
     echo
     echo "Apps found in your folders, such as Downloads:"
