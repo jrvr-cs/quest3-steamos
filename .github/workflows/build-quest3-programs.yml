@@ -57,6 +57,7 @@ jobs:
             -fno-stack-protector -fvisibility=hidden -std=c++17 -isystem image/src/hmd/stub -Iimage/src/hmd -fuse-ld=lld -Wl,--version-script=image/src/hmd/exports.map \
             -mno-outline-atomics -Wl,-z,defs -Wl,-soname,driver_q2hmd.so -o quest3/prebuilt/driver_q2hmd.so image/src/hmd/driver_q2hmd.cpp /tmp/libc.so.6
           python3 -B tools/test_driver_load.py quest3/prebuilt/driver_q2hmd.so
+          python3 -B tools/test_q3_camera.py
           python3 -B tools/test_q2_touch_loss.py
           python3 -B tools/test_stream_rates.py
           python3 -B tools/test_controller_gaps.py
