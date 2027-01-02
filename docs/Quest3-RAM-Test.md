@@ -883,6 +883,49 @@ The motion sensors went on all the time and no packet was lost, so the headset o
 
 In that log the check still called an old picture "the head stood still or was lost". Now it says which of the two it was.
 
+**Tried in `steamos-own-20270101-214230`: no freeze, but worse, most likely because of the cable.** A stream of 131 s. The wearer saw no freeze, found it worse than the last one, and saw the green grid again after the stream.
+
+| | Last stream (`195637`) | This one |
+|---|---|---|
+| Pictures not shown | 15.5 % | 16.6 %, the same within chance |
+| Data over the cable during the game | 199 to 244 Mbit/s | 252 to 296 Mbit/s |
+| Slow on the connection, the PC's count in its worst 15 s in play | 21 of 1081 | 527 of 1079 |
+| Slow to decode, the same 15 s | 91 of 1081 | 589 of 1079 |
+| Pictures drawn for a wrong head position, the most in 15 s in play | 16 | 26 |
+
+- Both streams ran over USB 2 (`link: high-speed`). Its 480 Mbit/s are the raw speed, less gets through. The PC raises its rate by itself and came close to what the cable carries. That explains slow pictures; that it is what the wearer felt is likely, not proven.
+- It does not explain the constant small stutter: streams over USB 3 lost as many pictures.
+- At the start of the game the PC sent hardly anything for 0.52 s and 0.83 s, as last time, and 108 of 720 pictures were repeats. The wearer did not see that as a freeze.
+
+**The cable is USB 3 in some runs and USB 2 in others.** All logs together: 127 reports of USB 3, 150 of USB 2, and it also changes within a run after the connection is made anew. **Better explanation, found afterwards: the port on the PC.** Windows showed the headset in a port that can only do USB 2. In another port it came up as USB 3. The plug's direction may still matter, that is open. First idea, not proven: a USB-C plug fits both ways round, and USB 3 uses other wires in each. Qualcomm's driver (`dwc3-msm`) has a file `orientation` for that; if nobody tells it how the plug sits, only one way round would work. To find out, `stream on` now says which speed the cable has and asks to turn the plug over at USB 2, and the log of a stream has the speed and that file's content. Nothing is written to it.
+
+**The green grid is still open.** At the end of each stream SteamVR logs about 40 times `S_SPATIAL_ENCODING == 0` within 0.3 s, while the last picture fades out, then no more. So that message does not belong to the grid that stays. SteamVR says the edges of the play area are not shown.
+
+The stop check called the time before the stream a stop of 66 s. Repaired.
+
+**Tried in `steamos-own-20270101-215446`, over USB 3: a little smoother, still not playable.** The wearer's words. The log:
+
+- 21 to 30 of 128 pictures were not shown, from the first measurement on, while the cable was USB 3. So the constant stutter does not come from the cable.
+- After 26 s **the headset went to sleep in the middle of the stream.** The wear sensor said "taken off" since before the stream began, though buttons were pressed and the headset was in use. The power button woke it 6 s later; 64 s after that it slept again. Why the sensor does not see the wearer is open.
+- After 62 s the cable's connection broke and came back as USB 2 (`Abnormal USB Reset received`). Hardly any data came for 6.5 s, and little from then on. Cause open.
+
+**New: no sleep while the head moves during a stream.** When the time is up, `q2sleep` looks at the head's positions of the last 20 s (`/dev/shm/q3heads`). Did the head turn by more than about 4 degrees, it waits 15 s and looks again. Only during a stream, so a headset in a bag still goes to sleep.
+
+**New: a trial of SteamVR without its late second drawing.** Each stutter is a second drawing starting or stopping (sixteenth try). It belongs to SteamVR's async mode. Switching that off before the start was no way, SteamVR then ended for want of the second queue (test 10). Read in `vrcompositor`: it asks before every picture whether to draw async or plain, and the command `async_mode_toggle` changes only the answer, so the queue is there and it can go back. During a stream `q2vrdash` changes every 15 s for 90 s, counts the pictures not shown in both, and keeps plain drawing only if it loses less than 0.7 times as many ("measured drawing"). After the stream it is switched back. If SteamVR ends while it draws plain, it is not tried again until the next `stream on`.
+
+**Tried in `steamos-own-20270101-222851`, over USB 3 for the whole 94 s: plain drawing loses no picture at all, but the PC's picture is pink.**
+
+| | SteamVR as before | Plain |
+| --- | --- | --- |
+| Pictures not shown | 507 of 2932 (17 %) | 0 of 2840 |
+| The wearer | stutters | "a little smoother", pink |
+
+So the late second drawing is the cause of the constant stutter. The headset did not fall asleep, and the cable stayed USB 3. There was one freeze while the game loaded: an old picture for 230 refreshes, 1.4 s into the stream.
+
+Pink means the PC's YCbCr picture reaches the screen unconverted. The sharp middle seems to be missing too; the same shader step adds it. So in plain mode SteamVR draws with another lens shader than the two replaced ones, or the menu shader does not get the mark that says "a PC's video". Reading `vrcompositor` did not settle which.
+
+**New: a count of the lens shaders.** During a stream `libq2vrdisplay.so` writes every 5 s which shaders drew, from which picture into which ("lens: ..."), with a fingerprint (FNV-1a over the words) of the vertex and the fragment shader. Ours are `63490553` (`se2`) and `1ea2764e` (`layered`). It changes nothing in the picture, so plain drawing is still pink in the next try. Needs a GitHub build.
+
 **Recordings are dark: the brightness curve was undone twice.** `q3view.frag` (test 45) turns the screens' picture into the picture for screenshots and recordings. It was written for a source without a curve of its own (`f44`, `B8G8R8A8_UNORM`, all logs up to 04:24). In `steamos-own-20270101-141553` the source is `f50`, `B8G8R8A8_SRGB`. The graphics chip then undoes the curve when it reads, and the shader did it again: dark colours get much darker, and colours shift. The display layer now prepares the step for both kinds and chooses by the source. Tried in `steamos-own-20270101-174135`: the recording went through the new step (`into 1920x1080 f43 as f43 from 3264x1744 f50 as f50`) and was still dark, so this was not the only cause.
 
 **Recordings are still dark: the video did not say which brightness range it has.** Steam's recorder turns the picture into full-range BT.709 (0 to 255) when the session allows it, which is its first choice. For the processor's encoder it writes that into the video. For the video chip it leaves `colorspace`, `ycbcr_enc`, `xfer_func` and `quantization` at 0. Meta's driver (`msm_venc_set_colorspace` in `msm_venc.c`) then names no range, and a player takes the narrow one (16 to 235): dark parts turn black and colours shift. `recorder.so` now fills in BT.709 with full range for NV12 pictures when Steam leaves all four empty, on both sides, because the driver would otherwise convert the colours itself (`msm_venc_csc_required`). Read from Steam's program and the driver, not measured in a recording. `quest3/steamos-clips` now reads the range out of the recording (`recording: colours`), so the next log shows it for old and new ones. Tried in `steamos-own-20270101-175924`: both new recordings name `full range, primaries 1, curve 1, matrix 1`, an older one names nothing, and colours and brightness look right. So do screenshots. Recordings made before stay dark.
