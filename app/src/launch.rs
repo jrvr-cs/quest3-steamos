@@ -5,7 +5,10 @@
 //! proceeds once its own "Back up Quest OS" step (and its own confirmations)
 //! have run, and it refuses any headset that is not a Quest 3.
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+const SETTLE: Duration = Duration::from_secs(4);
 
 const PYTHON_WINDOWS: &[&str] = &["python", "py", "python3"];
 const PYTHON_OTHER: &[&str] = &["python3", "python"];
@@ -56,29 +59,44 @@ pub fn open_quest3_installer() -> Result<(), String> {
     let script = find_installer().ok_or_else(|| {
         "Could not find quest3/installer.py next to this app. Run it directly: python3 quest3/installer.py".to_string()
     })?;
-    let dir: &Path = script.parent().unwrap_or_else(|| Path::new("."));
-    let mut last_error = None;
-    for python in python_candidates() {
-        let mut command = Command::new(python);
-        command
-            .arg(&script)
+    start(python_candidates(), &script)
+}
+
+fn start(programs: &[&str], script: &Path) -> Result<(), String> {
+    let dir = script
+        .parent()
+        .filter(|dir| dir.is_dir())
+        .unwrap_or_else(|| Path::new("."));
+    let mut last_error = "no Python found".to_string();
+    for program in programs {
+        let child = Command::new(program)
+            .arg(script)
             .current_dir(dir)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        match command.spawn() {
-            Ok(_) => return Ok(()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                last_error = Some(format!("{python}: not found"));
-            }
-            Err(error) => return Err(format!("Could not start {python} {}: {error}", script.display())),
+            .stderr(Stdio::null())
+            .spawn();
+        match child.and_then(stayed_open) {
+            Ok(true) => return Ok(()),
+            Ok(false) => last_error = format!("{program} stopped with an error"),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => last_error = format!("{program}: {error}"),
         }
     }
     Err(format!(
-        "Could not find a Python to run {}: {}",
-        script.display(),
-        last_error.unwrap_or_else(|| "no Python executable found".into())
+        "Installer did not open: {last_error}. Try in a terminal: python quest3/installer.py"
     ))
+}
+
+fn stayed_open(mut child: Child) -> std::io::Result<bool> {
+    let end = Instant::now() + SETTLE;
+    while Instant::now() < end {
+        if let Some(status) = child.try_wait()? {
+            return Ok(status.success());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Ok(true)
 }
 
 #[cfg(test)]
@@ -106,5 +124,19 @@ mod tests {
         assert_eq!(find_installer_in(&[missing]), None);
 
         std::fs::remove_dir_all(&temp).ok();
+    }
+
+    #[test]
+    fn an_installer_that_stops_with_an_error_is_reported() {
+        let program = std::env::current_exe().unwrap();
+        let program = program.to_str().unwrap();
+        let fails = Path::new("--no-such-option");
+        let works = Path::new("no-test-has-this-name");
+        let error = start(&[program], fails).unwrap_err();
+        assert!(error.contains("stopped with an error"), "{error}");
+        assert!(start(&["no-such-program-q3app"], works)
+            .unwrap_err()
+            .contains("no Python found"));
+        assert_eq!(start(&["no-such-program-q3app", program], works), Ok(()));
     }
 }

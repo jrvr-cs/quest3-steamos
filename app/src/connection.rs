@@ -524,15 +524,18 @@ pub fn start(ui: &Main, config: adb::Config) -> Monitor {
     let weak = ui.as_weak();
     app.on_open_quest3_installer(move || {
         if let Some(ui) = weak.upgrade() {
-            let app = ui.global::<App>();
-            app.set_flash(
-                match crate::launch::open_quest3_installer() {
-                    Ok(()) => "Opened quest3/installer.py in its own window. Use its \"Back up Quest OS\" button first.".to_string(),
-                    Err(error) => error,
-                }
-                .into(),
-            );
+            ui.global::<App>().set_flash("Opening the installer…".into());
         }
+        let weak = weak.clone();
+        std::thread::spawn(move || {
+            let text = match crate::launch::open_quest3_installer() {
+                Ok(()) => "The installer is open in its own window. Press Prepare there, then Back up Quest OS.".to_string(),
+                Err(error) => error,
+            };
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                ui.global::<App>().set_flash(text.into());
+            });
+        });
     });
     Monitor {
         _timer: timer,

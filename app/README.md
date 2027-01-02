@@ -50,8 +50,9 @@ For a Quest 3 specifically, the Installing page also has an "Open the Quest 3
 installer" button (`src/launch.rs`). It hands off to the existing,
 working `quest3/installer.py` by starting it as its own separate window —
 this app does not drive its steps, parse its output, or touch the headset
-itself. Use that program's own "Back up Quest OS" button first, before
-anything that writes to the headset. There is no such button for a Quest 3S:
+itself. If it stops with an error right after the start, the app says so. In the
+installer, press "Prepare", then "Back up Quest OS" before anything that writes
+to the headset. There is no such button for a Quest 3S:
 `quest3/installer.py` only supports the Quest 3.
 
 ## Run
