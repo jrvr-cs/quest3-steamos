@@ -14,6 +14,11 @@ import boot
 import probe
 
 try:
+    from compression import zstd
+except ImportError:
+    zstd = None
+
+try:
     import zstandard
 except ImportError:
     zstandard = None
@@ -148,6 +153,8 @@ def opened(packed, count):
 
 
 def packer():
+    if zstd:
+        return ZSTD, lambda data: zstd.compress(data, level=1)
     if zstandard:
         squeeze = zstandard.ZstdCompressor(level=1)
         return ZSTD, squeeze.compress
@@ -158,6 +165,8 @@ def unpack(kind, data, size):
     if kind == RAW:
         return data
     if kind == ZSTD:
+        if zstd:
+            return zstd.ZstdDecompressor().decompress(data, max_length=size + 1)
         if not zstandard:
             raise Broken("This backup needs: python -m pip install zstandard")
         return zstandard.ZstdDecompressor().decompress(data, max_output_size=size)
@@ -208,7 +217,7 @@ def contents(path):
                 raise Broken(f"{path.name} ends too early.")
             try:
                 data = unpack(kind, body, count)
-            except (zlib.error, *((zstandard.ZstdError,) if zstandard else ())):
+            except (zlib.error, *((zstd.ZstdError,) if zstd else ()), *((zstandard.ZstdError,) if zstandard else ())):
                 raise Broken(f"{path.name} is damaged.") from None
             if len(data) != count or zlib.crc32(data) != checksum:
                 raise Broken(f"{path.name} is damaged.")

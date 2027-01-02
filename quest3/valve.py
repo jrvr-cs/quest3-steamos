@@ -1,11 +1,13 @@
 import concurrent.futures
 import hashlib
+import http.client
 import os
 import subprocess
 import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 import bundle
@@ -15,8 +17,9 @@ BASE = "https://steamdeck-images.steamos.cloud/vr"
 NAME = "deckard-20261217.6101148-0.5.12"
 BUNDLE = f"{BASE}/20261217.6101148/{NAME}.raucb"
 STORES = f"{BASE}/20261217.6101148/{NAME}.castr", f"{BASE}/chunks.castr"
-WORKERS = 12
+WORKERS = 16
 AGENT = {"User-Agent": "quest3-steamos"}
+LOCAL = threading.local()
 
 
 class Stopped(Exception):
@@ -24,16 +27,44 @@ class Stopped(Exception):
 
 
 def fetch(address, tries=4):
+    parts = urllib.parse.urlsplit(address)
+    if parts.scheme != "https" or not parts.netloc:
+        for turn in range(tries):
+            try:
+                with urllib.request.urlopen(urllib.request.Request(address, headers=AGENT), timeout=60) as answer:
+                    return answer.read()
+            except urllib.error.HTTPError as error:
+                if error.code == 404:
+                    return None
+                wrong = error
+            except OSError as error:
+                wrong = error
+            time.sleep(1 + 2 * turn)
+        raise OSError(f"{address}: {wrong}")
+    path = parts.path + (f"?{parts.query}" if parts.query else "")
+    links = getattr(LOCAL, "links", None)
+    if links is None:
+        links = LOCAL.links = {}
     for turn in range(tries):
+        link = links.get(parts.netloc)
         try:
-            with urllib.request.urlopen(urllib.request.Request(address, headers=AGENT), timeout=60) as answer:
-                return answer.read()
-        except urllib.error.HTTPError as error:
-            if error.code == 404:
+            if link is None:
+                link = links[parts.netloc] = http.client.HTTPSConnection(parts.netloc, timeout=60)
+            link.request("GET", path, headers=AGENT)
+            answer = link.getresponse()
+            data = answer.read()
+            if answer.status == 200:
+                return data
+            if answer.status == 404:
                 return None
+            if answer.status in (301, 302, 303, 307, 308) and answer.getheader("Location"):
+                return fetch(urllib.parse.urljoin(address, answer.getheader("Location")), tries - turn)
+            wrong = f"HTTP {answer.status}"
+        except (http.client.HTTPException, OSError) as error:
             wrong = error
-        except OSError as error:
-            wrong = error
+            if link is not None:
+                link.close()
+            links.pop(parts.netloc, None)
         time.sleep(1 + 2 * turn)
     raise OSError(f"{address}: {wrong}")
 
