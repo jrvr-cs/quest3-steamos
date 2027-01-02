@@ -37,8 +37,10 @@ Everything is then put back in the opposite order, whatever ended the sleep. The
 `/run/q2sleep/restore.json` before they are made: if `q2sleep` itself is killed, `q2sleep recover` (`ExecStopPost=` of the
 service) or the next sleep restores them.
 
-**Battery:** at 5 % while discharging, the headset is shut down properly. `sleepoff` = hours asleep on battery after which it
-is shut down as well (default: never).
+**Battery:** at 5 % while discharging, the headset is shut down properly. "Discharging" includes a weak charger that still
+says `Charging` while the fuel gauge measures a negative `current_now` (a PC's USB port under SteamVR load). On the Quest 3
+`quest3-guard` handles the earlier thresholds and the boot check; see [BATTERY.md](BATTERY.md). `sleepoff` = hours asleep on
+battery after which it is shut down as well (default: never).
 
 **Sleep when taken off** (`echo 60 > /var/lib/q2/autosleep` + restart = after 60 s): `q2-autosleep.service` reads the proximity
 sensor while Meta's tracking runs. Off by default, like `sleepprox`, since the sensor has not been tested under SteamOS. It does

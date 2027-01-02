@@ -104,6 +104,9 @@ for name in bluetooth power auto; do
   printf '[Unit]\nDescription=Quest 3: %s\nAfter=basic.target\n\n[Service]\nExecStart=/opt/quest3/%s\n' $name $name > $W/quest3-$name.service
   ln -sf ../quest3-$name.service $W/multi-user.target.wants/
 done
+cp /etc/quest3-guard $NR/opt/quest3/guard
+printf '[Unit]\nDescription=Quest 3: battery guard (low battery, weak charger)\nAfter=basic.target\n\n[Service]\nExecStart=/opt/quest3/guard\nRestart=always\nRestartSec=5\n' > $W/quest3-guard.service
+ln -sf ../quest3-guard.service $W/multi-user.target.wants/
 cp /etc/quest3-bt $NR/usr/bin/bt
 cp /etc/quest3-floor $NR/opt/quest3/floor
 cp /etc/quest3-jumps $NR/opt/quest3/jumps
