@@ -58,7 +58,7 @@ jobs:
       - run: rustup update stable
       - name: Test installer and backend
         working-directory: quest3
-        run: python -B -m unittest test_backend test_installer test_probe test_image test_download_parts
+        run: python -B -m unittest test_backend test_installer test_probe test_image test_download_parts test_paths
       - name: Build and check the standalone app
         shell: bash
         env:
