@@ -42,8 +42,9 @@ if [ "$(($(cat /sys/class/block/${disk##*/}/size 2>/dev/null || echo 0) / 2048))
   umount $NR/dev
   log "disk: $(df -h $NR | tail -n 1)"
 fi
-mkdir -p $NR/etc/systemd/coredump.conf.d
+mkdir -p $NR/etc/systemd/coredump.conf.d $NR/etc/systemd/system.conf.d
 printf '[Coredump]\nStorage=none\nProcessSizeMax=0\n' > $NR/etc/systemd/coredump.conf.d/quest3.conf
+printf '[Manager]\nDefaultTimeoutStopSec=8s\n' > $NR/etc/systemd/system.conf.d/quest3-shutdown.conf
 
 mesa=$(sha256sum < /usr/share/quest3gl.tar.gz | cut -c1-64)
 if [ "$(cat $NR/opt/q2gl/.quest3 2>/dev/null)" != "$mesa" ]; then
@@ -79,16 +80,16 @@ cp /etc/quest3-wifi-choose $NR/usr/bin/wifi
 cp /etc/quest3-vr $NR/usr/bin/vr
 cp /etc/quest3-motion $NR/opt/quest3/motion
 rm -f $NR/var/lib/q3s/vrlevel2
-printf '[Unit]\nDescription=Quest 3: Wi-Fi, then Steam\nAfter=NetworkManager.service\nWants=NetworkManager.service\n\n[Service]\nExecStart=/opt/quest3/wifi\n' > $W/quest3-wifi.service
+printf '[Unit]\nDescription=Quest 3: Wi-Fi, then Steam\nAfter=NetworkManager.service\nWants=NetworkManager.service\n\n[Service]\nExecStart=/opt/quest3/wifi\nTimeoutStopSec=4\n' > $W/quest3-wifi.service
 ln -sf ../quest3-wifi.service $W/multi-user.target.wants/
 cp /etc/quest3-tracking $NR/opt/quest3/tracking
 cp /etc/quest3-receive $NR/opt/quest3/receive
 cp /etc/quest3-tracking-load $NR/opt/quest3/tracking-load
 cp /etc/quest3-off $NR/usr/bin/off
-printf '[Unit]\nDescription=Quest 3: files and drivers of Meta tracking\nAfter=q3s-desktop.service\n\n[Service]\nExecStart=/opt/quest3/tracking\n' > $W/quest3-tracking.service
+printf '[Unit]\nDescription=Quest 3: files and drivers of Meta tracking\nAfter=q3s-desktop.service\n\n[Service]\nExecStart=/opt/quest3/tracking\nTimeoutStopSec=4\n' > $W/quest3-tracking.service
 ln -sf ../quest3-tracking.service $W/multi-user.target.wants/
 cp /etc/quest3-sound $NR/opt/quest3/sound
-printf '[Unit]\nDescription=Quest 3: audio processor and speakers\nAfter=quest3-tracking.service\n\n[Service]\nExecStart=/opt/quest3/sound\nPrivateMounts=yes\n' > $W/quest3-sound.service
+printf '[Unit]\nDescription=Quest 3: audio processor and speakers\nAfter=quest3-tracking.service\n\n[Service]\nExecStart=/opt/quest3/sound\nPrivateMounts=yes\nTimeoutStopSec=4\n' > $W/quest3-sound.service
 ln -sf ../quest3-sound.service $W/multi-user.target.wants/
 mkdir -p $NR/etc/pipewire/pipewire-pulse.conf.d
 [ -p /run/q3s-sound ] || mkfifo -m 666 /run/q3s-sound
@@ -101,7 +102,7 @@ pulse.cmd = [
 CONF
 for name in bluetooth power auto; do
   cp /etc/quest3-$name $NR/opt/quest3/$name
-  printf '[Unit]\nDescription=Quest 3: %s\nAfter=basic.target\n\n[Service]\nExecStart=/opt/quest3/%s\n' $name $name > $W/quest3-$name.service
+  printf '[Unit]\nDescription=Quest 3: %s\nAfter=basic.target\n\n[Service]\nExecStart=/opt/quest3/%s\nTimeoutStopSec=4\n' $name $name > $W/quest3-$name.service
   ln -sf ../quest3-$name.service $W/multi-user.target.wants/
 done
 cp /etc/quest3-bt $NR/usr/bin/bt
@@ -111,13 +112,13 @@ cp /etc/quest3-record $NR/usr/bin/record
 cp /etc/quest3-apps $NR/usr/bin/apk
 cp /etc/quest3-crash $NR/opt/quest3/crash
 cp /etc/quest3-page $NR/opt/quest3/page
-printf '[Unit]\nDescription=Quest 3: Android apps in the SteamVR menu\nAfter=user-runtime-dir@1000.service\nStartLimitIntervalSec=0\n\n[Service]\nUser=steamos\nEnvironment=HOME=/home/steamos XDG_RUNTIME_DIR=/run/user/1000\nExecStartPre=/bin/sh -c "until pgrep -x vrcompositor > /dev/null && test -e /tmp/q3svr/pid; do sleep 3; done"\nExecStart=/usr/bin/python3 -B -u /opt/quest3/page\nStandardOutput=kmsg\nStandardError=kmsg\nRestart=always\nRestartSec=6\nTimeoutStartSec=infinity\nNoNewPrivileges=yes\nNice=5\nCPUAffinity=0-4 6\n' > $W/quest3-page.service
-printf '[Unit]\nDescription=Quest 3: waits for a choice in the page of Android apps\nAfter=user-runtime-dir@1000.service\nWants=user-runtime-dir@1000.service\n\n[Path]\nPathExists=/run/user/1000/quest3-page\n' > $W/quest3-page-ask.path
+printf '[Unit]\nDescription=Quest 3: Android apps in the SteamVR menu\nAfter=user-runtime-dir@1000.service\nStartLimitIntervalSec=0\n\n[Service]\nUser=steamos\nEnvironment=HOME=/home/steamos XDG_RUNTIME_DIR=/run/user/1000\nExecStart=/bin/sh -c "until pgrep -x vrcompositor > /dev/null && test -e /tmp/q3svr/pid; do sleep 3; done; exec /usr/bin/python3 -B -u /opt/quest3/page"\nStandardOutput=kmsg\nStandardError=kmsg\nRestart=always\nRestartSec=6\nNoNewPrivileges=yes\nNice=5\nCPUAffinity=0-4 6\nTimeoutStopSec=4\n' > $W/quest3-page.service
+printf '[Unit]\nDescription=Quest 3: waits for a choice in the page of Android apps\nDefaultDependencies=no\nAfter=user-runtime-dir@1000.service\nWants=user-runtime-dir@1000.service\nConflicts=shutdown.target\nBefore=shutdown.target\n\n[Path]\nPathExists=/run/user/1000/quest3-page\n' > $W/quest3-page-ask.path
 printf '[Unit]\nDescription=Quest 3: does what the page of Android apps asks\n\n[Service]\nType=oneshot\nExecStart=/usr/bin/apk ask\n' > $W/quest3-page-ask.service
 for name in quest3-page.service quest3-page-ask.path; do ln -sf ../$name $W/multi-user.target.wants/; done
 : > $NR/var/lib/q3s/lepton_nopc
 [ ! -e $NR/usr/bin/q3sleptonlog ] || sed -i 's/head -c 200000000 /head -c 20000000 /' $NR/usr/bin/q3sleptonlog
-printf '[Unit]\nDescription=Quest 3: recordings use the video chip\nAfter=basic.target\n\n[Service]\nExecStart=/usr/bin/record auto\n' > $W/quest3-record.service
+printf '[Unit]\nDescription=Quest 3: recordings use the video chip\nAfter=basic.target\n\n[Service]\nExecStart=/usr/bin/record auto\nTimeoutStopSec=4\n' > $W/quest3-record.service
 ln -sf ../quest3-record.service $W/multi-user.target.wants/
 cp /etc/quest3-stream $NR/usr/bin/stream
 cp /etc/quest3-video $NR/opt/quest3/video
@@ -173,7 +174,7 @@ cp /etc/quest3-status $NR/opt/quest3/status
 cp /etc/quest3-clips $NR/opt/quest3/quest3-clips
 cp /etc/quest3-recording $NR/opt/quest3/quest3-recording
 cp /etc/quest3-settings $NR/opt/quest3/settings
-printf '[Unit]\nDescription=Quest 3: a copy of the settings in memory\nDefaultDependencies=no\nAfter=systemd-tmpfiles-setup.service\n\n[Service]\nExecStart=/opt/quest3/settings\nRestart=always\nRestartSec=1\n' > $W/quest3-settings.service
+printf '[Unit]\nDescription=Quest 3: a copy of the settings in memory\nDefaultDependencies=no\nAfter=systemd-tmpfiles-setup.service\n\n[Service]\nExecStart=/opt/quest3/settings\nRestart=always\nRestartSec=1\nTimeoutStopSec=4\n' > $W/quest3-settings.service
 ln -sf ../quest3-settings.service $W/sysinit.target.wants/
-printf '[Unit]\nDescription=Quest 3: says in the headset and in the log how SteamOS is doing\nDefaultDependencies=no\n\n[Service]\nExecStart=/opt/quest3/status\nRestart=on-failure\n' > $W/quest3-status.service
+printf '[Unit]\nDescription=Quest 3: says in the headset and in the log how SteamOS is doing\nDefaultDependencies=no\n\n[Service]\nExecStart=/opt/quest3/status\nRestart=on-failure\nTimeoutStopSec=4\n' > $W/quest3-status.service
 ln -sf ../quest3-status.service $W/sysinit.target.wants/

@@ -13,7 +13,7 @@ done
 sudo -n systemctl stop q3s-meta quest3-steam 2>/dev/null
 sync
 case "$own" in
-  menu) sudo -n systemctl reboot --reboot-argument=bootloader ;;
-  1) sudo -n systemctl poweroff ;;
-  *) sudo -n systemctl reboot ;;
+  menu) sudo -n systemctl reboot --reboot-argument=bootloader || { sudo -n sh -c 'mkdir -p /run/systemd && printf bootloader > /run/systemd/reboot-param' && sudo -n systemctl --no-block --job-mode=replace-irreversibly start reboot.target; } ;;
+  1) sudo -n systemctl poweroff || sudo -n systemctl --no-block --job-mode=replace-irreversibly start poweroff.target ;;
+  *) sudo -n systemctl reboot || sudo -n systemctl --no-block --job-mode=replace-irreversibly start reboot.target ;;
 esac || echo "That did not work. Hold Power for 10 seconds."

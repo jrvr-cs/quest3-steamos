@@ -24,11 +24,15 @@ sync
 say "drivers: the graphics chip had $(dmesg | grep -c 'GPU PAGE FAULT') memory errors before them"
 missing=
 cd /opt/quest3/modules || exit 1
+exec 9>/run/quest3-modules.lock
+flock 9
 for name in $(cat quest3.tracking); do
   say "loading $name"
   sleep 0.05
   load "$name"
 done
+flock -u 9
+exec 9>&-
 for ((try = 0; try < 20; try++)); do
   [ -e /dev/syncboss0 ] && [ -e /dev/video1 ] && [ -e /dev/cvp ] && [ -e /dev/adsprpc-smd ] && break
   sleep 0.5

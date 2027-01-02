@@ -2,17 +2,13 @@
 say() { echo "quest3-auto: $*" > /dev/kmsg; }
 grep -q q3s_storage=run /proc/cmdline || exit 0
 [ ! -e /var/lib/quest3/noauto ] || { say "SteamVR does not start by itself, 'vr auto on' changes it"; exit 0; }
-log=/home/steamos/.local/share/Steam/logs/console_log.txt
-before=$(cat $log 2>/dev/null | wc -l)
-ready() {
-  [ "$(cat $log 2>/dev/null | wc -l)" -ge $before ] || before=0
-  tail -n +$((before + 1)) $log 2>/dev/null | grep -q 'System startup time:'
-}
 until [ -e /tmp/q3sglenv.done ]; do sleep 1; done
-for ((second = 0; second < 75; second++)); do
-  ! ready || break
+steam=/home/steamos/.local/share/Steam
+for ((second = 0; second < 120; second++)); do
+  [ -e /var/lib/quest3/nosteam ] && break
+  [ -x $steam/steamrtarm64/steam ] && { [ -e $steam/linuxarm64/steamclient.so ] || [ -e $steam/steamrtarm64/steamclient.so ]; } && break
   sleep 1
 done
 case "$(cat /tmp/q3svr/state 2>/dev/null)" in running | starting) say "SteamVR is there already"; exit 0 ;; esac
-say "starting SteamVR, Steam $([ $second -lt 75 ] && echo "was ready after $second s" || echo "is not ready after $second s")"
+say "starting SteamVR"
 /usr/bin/vr start 2>&1 | while read -r line; do say "$line"; done
