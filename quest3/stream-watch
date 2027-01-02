@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import glob
 import os
 import re
 import signal
@@ -49,6 +50,20 @@ def carried(path="/proc/net/dev"):
 def rates(before, now, seconds):
     names = {"usb0": "cable", "wlan0": "Wi-Fi"}
     return ", ".join(f"{names[name]} {(now[name] - before.get(name, 0)) * 8 / 1e6 / max(seconds, 0.1):.0f} Mbit/s" for name in sorted(now)) or "unknown"
+
+
+def cable(sysfs="/sys"):
+    found = []
+    for pattern in ("class/udc/*/current_speed", "bus/platform/devices/*.ssusb/orientation"):
+        found.append("unknown")
+        for path in glob.glob(f"{sysfs}/{pattern}"):
+            try:
+                with open(path) as file:
+                    found[-1] = file.read().strip() or "unknown"
+            except OSError:
+                pass
+    speed = "USB 3" if found[0].startswith("super-speed") else "USB 2" if found[0] == "high-speed" else found[0]
+    return f"{speed}, plug direction set in the driver: {found[1]}"
 
 
 class Radio:
@@ -156,13 +171,13 @@ def main():
         began, before = time.monotonic(), lost()
         first = last = carried()
         looked = began
-        say(f"a PC's picture comes, {radio.awake()}")
+        say(f"a PC's picture comes, cable: {cable()}, {radio.awake()}")
         rounds = 0
         while client.is_client(client.number):
             client.threads()
             if rounds % 20 == 3:
                 now, clock = carried(), time.monotonic()
-                say(f"received: {rates(last, now, clock - looked)}; Wi-Fi: {radio.link()}; packets lost in the headset: {lost() - before}; not allowed: {', '.join(sorted(client.refused)) or 'nothing'}; threads: {client.busiest(clock - began)}")
+                say(f"received: {rates(last, now, clock - looked)}; cable: {cable()}; Wi-Fi: {radio.link()}; packets lost in the headset: {lost() - before}; not allowed: {', '.join(sorted(client.refused)) or 'nothing'}; threads: {client.busiest(clock - began)}")
                 last, looked = now, clock
             rounds += 1
             time.sleep(0.5)

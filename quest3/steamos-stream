@@ -33,6 +33,12 @@ prepare() {
 }
 clean() { rm -f /tmp/quest3-small.h265 /tmp/quest3-large.h265; }
 unit=quest3-stream-watch
+cable() {
+  case "$(cat /sys/class/udc/*/current_speed 2>/dev/null | head -n 1)" in
+    super-speed*) say "the cable runs as USB 3, fast enough for a stream" ;;
+    high-speed) say "the cable runs only as USB 2, a stream over it can stutter more: use a USB 3 port of the PC, best one on its back, and a USB 3 cable. If it is one already, turn the plug over at the headset. Then type: stream on" ;;
+  esac
+}
 watch() {
   systemctl stop $unit 2>/dev/null
   systemctl reset-failed $unit 2>/dev/null
@@ -92,6 +98,7 @@ if prepare && decode plain /tmp/quest3-small.h265 1280 736 && decode plain /tmp/
   ten_bits
   watch
   say "the video chip decodes streams until SteamOS restarts"
+  cable
   if [ ! -e $wish ]; then
     : > $wish
     say "SteamVR has to start once more for the right colours: vr stop, then vr start"

@@ -108,6 +108,20 @@ class Stream(unittest.TestCase):
         self.assertEqual(watch.rates(before, {"usb0": 26000000, "wlan0": 500}, 1), "cable 200 Mbit/s, Wi-Fi 0 Mbit/s")
         self.assertEqual(watch.carried(str(self.folder / "none")), {})
 
+    def test_how_fast_the_cable_is(self):
+        self.assertEqual(watch.cable(str(self.folder / "none")), "unknown, plug direction set in the driver: unknown")
+        speed = self.folder / "sys/class/udc/a600000.dwc3/current_speed"
+        plug = self.folder / "sys/bus/platform/devices/a600000.ssusb/orientation"
+        for file in (speed, plug):
+            file.parent.mkdir(parents=True)
+        plug.write_text("none\n")
+        for text, name in (("super-speed\n", "USB 3"), ("high-speed\n", "USB 2"), ("UNKNOWN\n", "UNKNOWN")):
+            speed.write_text(text)
+            self.assertEqual(watch.cable(str(self.folder / "sys")), f"{name}, plug direction set in the driver: none")
+        said = SCRIPT[SCRIPT.index("cable() {"):SCRIPT.index("watch() {")]
+        self.assertIn("USB 3 port of the PC", said)
+        self.assertLess(SCRIPT.index("decodes streams until"), SCRIPT.rindex("\n  cable\n"))
+
     def test_wifi_saves_power_again_afterwards(self):
         for before in ("on", "off"):
             state, sent = [before], []
