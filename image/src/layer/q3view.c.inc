@@ -57,7 +57,55 @@ static PFN_vkCreateShaderModule vn_CreateShaderModule; static PFN_vkCreateGraphi
 static PFN_vkGetSwapchainImagesKHR vn_GetSwapchainImagesKHR; static PFN_vkUpdateDescriptorSets vn_UpdateDescriptorSets; static PFN_vkDestroyDevice vn_DestroyDevice;
 static PFN_vkCmdBeginRenderPass vn_CmdBeginRenderPass; static PFN_vkCmdBeginRenderPass2 vn_CmdBeginRenderPass2, vn_CmdBeginRenderPass2KHR;
 static PFN_vkCmdBeginRendering vn_CmdBeginRendering, vn_CmdBeginRenderingKHR; static PFN_vkCmdBindPipeline vn_CmdBindPipeline;
-static PFN_vkCmdBindDescriptorSets vn_CmdBindDescriptorSets; static PFN_vkCmdDraw vn_CmdDraw; static PFN_vkCmdDrawIndexed vn_CmdDrawIndexed;
+static PFN_vkCmdBindDescriptorSets vn_CmdBindDescriptorSets; static PFN_vkCmdDraw vn_CmdDraw; static PFN_vkCmdDrawIndexed vn_CmdDrawIndexed; static PFN_vkCmdDispatch vn_CmdDispatch;
+
+#define V_LENS 10
+static struct v_lens { uint32_t k[7], n; } v_lens[V_LENS];
+static const char *v_stream = "/dev/shm/quest3-stream.on";
+static uint64_t v_looked, v_since; static int v_streams; static unsigned v_more, v_computed;
+
+static void v_lens_tell(uint64_t now)
+{
+	char b[440]; int at = 0;
+	for (int i = 0; i < V_LENS && v_lens[i].n && at < 380; i++) {
+		uint32_t *k = v_lens[i].k;
+		at += snprintf(b + at, sizeof b - at, " %ux %08x %08x %ux%u f%u>%ux%u", v_lens[i].n, k[0], k[1], k[2], k[3], k[4], k[5], k[6]);
+	}
+	if (at) qlog("lens: %u ms:%s, more %u, computed %u", (unsigned)((now - v_since) / 1000000), b, v_more, v_computed);
+	memset(v_lens, 0, sizeof v_lens);
+	v_more = v_computed = 0; v_since = now;
+}
+static int v_lens_on(uint64_t now)
+{
+	if (now - v_looked > 500000000ull || !v_looked) {
+		int f = open(v_stream, 0), on = f >= 0;
+		if (on) close(f);
+		v_looked = now;
+		if (on != v_streams) { v_lens_tell(now); v_streams = on; }
+	}
+	if (v_streams && now - v_since > 5000000000ull) v_lens_tell(now);
+	return v_streams;
+}
+static int v_lens_same(const uint32_t *a, const uint32_t *b)
+{
+	for (int i = 0; i < 7; i++) if (a[i] != b[i]) return 0;
+	return 1;
+}
+static void v_lens_note(VkCommandBuffer cb, uint64_t now)
+{
+	pthread_mutex_lock(&v_lock);
+	if (v_lens_on(now)) {
+		struct v_cb *c = v_cb_of(cb);
+		struct v_entry *to = v_picture(c->target), *p = v_find(V_PIPE, c->pipe, 0), *s = v_find(V_SET, c->set, 0), *from = s ? v_picture(s->v) : 0;
+		uint32_t k[7] = { p ? p->n[0] : 0, p ? p->n[1] : 0, from ? from->n[0] : 0, from ? from->n[1] : 0, from ? from->n[3] : 0, to ? to->n[0] : 0, to ? to->n[1] : 0 };
+		int i = 0;
+		if (k[6] >= 1000 || k[3] >= 3000) {
+			while (i < V_LENS && v_lens[i].n && !v_lens_same(v_lens[i].k, k)) i++;
+			if (i < V_LENS) { memcpy(v_lens[i].k, k, sizeof k); v_lens[i].n++; } else v_more++;
+		}
+	}
+	pthread_mutex_unlock(&v_lock);
+}
 
 static VkPipeline v_swap(VkCommandBuffer cb, uint32_t points, int indexed)
 {
@@ -246,6 +294,7 @@ static VKAPI_ATTR void VKAPI_CALL v_CmdBindDescriptorSets(VkCommandBuffer cb, Vk
 }
 static VkPipeline v_before(VkCommandBuffer cb, uint32_t points, int indexed)
 {
+	v_lens_note(cb, now_ns());
 	if (!v_made) return 0;
 	VkPipeline ours = v_swap(cb, points, indexed);
 	if (ours) vn_CmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, ours);
@@ -259,13 +308,18 @@ static void v_after(VkCommandBuffer cb, VkPipeline ours)
 	pthread_mutex_unlock(&v_lock);
 	vn_CmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, theirs);
 }
+static VKAPI_ATTR void VKAPI_CALL v_CmdDispatch(VkCommandBuffer cb, uint32_t x, uint32_t y, uint32_t z)
+{
+	pthread_mutex_lock(&v_lock); if (v_streams) v_computed++; pthread_mutex_unlock(&v_lock);
+	vn_CmdDispatch(cb, x, y, z);
+}
 static VKAPI_ATTR void VKAPI_CALL v_CmdDraw(VkCommandBuffer cb, uint32_t n, uint32_t ic, uint32_t fv, uint32_t fi) { VkPipeline o = v_before(cb, n, 0); vn_CmdDraw(cb, n, ic, fv, fi); v_after(cb, o); }
 static VKAPI_ATTR void VKAPI_CALL v_CmdDrawIndexed(VkCommandBuffer cb, uint32_t n, uint32_t ic, uint32_t fi, int32_t vo, uint32_t fin) { VkPipeline o = v_before(cb, n, 1); vn_CmdDrawIndexed(cb, n, ic, fi, vo, fin); v_after(cb, o); }
 
 static const struct { const char *name; void *fn; void **next; } v_fns[] = {
 #define V(n) { "vk" #n, (void *)v_##n, (void **)&vn_##n },
 	V(CreateImage) V(CreateImageView) V(CreateFramebuffer) V(CreateShaderModule) V(CreateGraphicsPipelines) V(DestroyPipeline) V(DestroyDevice) V(GetSwapchainImagesKHR) V(UpdateDescriptorSets)
-	V(CmdBeginRenderPass) V(CmdBeginRenderPass2) V(CmdBeginRenderPass2KHR) V(CmdBeginRendering) V(CmdBeginRenderingKHR) V(CmdBindPipeline) V(CmdBindDescriptorSets) V(CmdDraw) V(CmdDrawIndexed)
+	V(CmdBeginRenderPass) V(CmdBeginRenderPass2) V(CmdBeginRenderPass2KHR) V(CmdBeginRendering) V(CmdBeginRenderingKHR) V(CmdBindPipeline) V(CmdBindDescriptorSets) V(CmdDraw) V(CmdDrawIndexed) V(CmdDispatch)
 #undef V
 };
 static PFN_vkVoidFunction v_proc(const char *name, PFN_vkVoidFunction next)

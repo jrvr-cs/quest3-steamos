@@ -81,6 +81,23 @@ int main(void)
 		draws = 0; CmdDrawIndexed(cb, 6, 1, 0, 0, 0);
 		CHECK(draws == 1 && (drawn[0] != (uint64_t)pipe[tries[i].pipe]) == !!tries[i].ours && (drawn[0] == lit[1]) == (tries[i].ours == 2) && bound == (uint64_t)pipe[tries[i].pipe]);
 	}
+	VkImageView video = picture(1216, 4864, 1), eye = picture(3264, 1744, 1), small = picture(300, 200, 1);
+	VkImageView aims[2] = { eye, small }, sources[2] = { video, bright };
+	v_stream = "/proc/self/comm"; v_looked = 0; memset(v_lens, 0, sizeof v_lens);
+	for (int i = 0; i < 4; i++) {
+		VkImageView to = aims[i / 2];
+		VkFramebufferCreateInfo fi = { VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, 0, 0, 0, 1, &to, 1, 1, 1 }; VkFramebuffer fb; CreateFramebuffer(dv, &fi, 0, &fb);
+		VkDescriptorImageInfo im = { 0, sources[i % 2], 0 };
+		VkWriteDescriptorSet w = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, 0, set, 9, 0, 1, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, &im };
+		UpdateDescriptorSets(dv, 1, &w, 0, 0);
+		VkRenderPassBeginInfo bi = { VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, 0, 0, fb };
+		CmdBeginRenderPass(cb, &bi, 0); CmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe[1]);
+		for (int n = 0; n <= i; n++) CmdDrawIndexed(cb, 6, 1, 0, 0, 0);
+	}
+	CHECK(v_lens[0].n == 1 && v_lens[0].k[2] == 1216 && v_lens[0].k[3] == 4864 && v_lens[0].k[5] == 3264 && v_lens[1].n == 2 && v_lens[1].k[2] == 3264 && v_lens[2].n == 3 && v_lens[2].k[6] == 200 && !v_lens[3].n);
+	CHECK(v_lens[0].k[1] == ((2166136261u ^ 1) * 16777619u ^ 2) * 16777619u);
+	v_lens_note(cb, v_since + 5000000001ull); CHECK(v_lens[1].n == 0);
+	v_stream = "/nowhere"; v_looked = 0; CmdDrawIndexed(cb, 6, 1, 0, 0, 0); CHECK(!v_lens[0].n && !v_streams);
 	DestroyPipeline(dv, pipe[0], 0); DestroyPipeline(dv, pipe[1], 0);
 	CHECK(gone == 4);
 	printf("screenshots get their own drawing step, nothing else does\n");

@@ -52,6 +52,7 @@ timing() {
   grep -a "frame timing\|measur\|pictures of the game" "$file" | tail -n +$((${shown[$file]:-0} + 1)) | tail -n 130 | lines 900
   grep -a -h "steady: " /var/log/q3s/vrlogs/vr*-stdout.txt 2>/dev/null | tail -n 2 | lines 400
   grep -a -h "hand-over: " /var/log/q3s/vrlogs/vr*-stdout.txt 2>/dev/null | tail -n 18 | lines 600
+  grep -a -h "q2vrdisplay: lens: " /var/log/q3s/vrlogs/vr*-stdout.txt 2>/dev/null | tail -n 8 | lines 600
   shown[$file]=$size
 }
 crowd() {
