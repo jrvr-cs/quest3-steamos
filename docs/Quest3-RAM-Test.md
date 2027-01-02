@@ -988,7 +988,13 @@ Not solved: the uneven showing of pictures, as in the headset's other games. A l
 - every `.obb` in `<package>`, `obb/<package>` or `Android/obb/<package>`
 - every `.obb` in `obb`, if only one APK is in that folder
 
-Files of an older version are removed from the copy, never from the user's folder. `/home` lies on the btrfs partition, the only one for data in the log, so a copy should take no extra room. What Lepton does with the folder was not read in its source; the log now shows its lines with `obb` and where the files are. Not tried on the headset yet.
+Files of an older version are removed from the copy, never from the user's folder. `/home` lies on the btrfs partition, the only one for data in the log, so a copy should take no extra room. Lepton's scripts on the headset have lines for it: they copy `obb/*.obb` into the container, to `/data/steam_app/obb`. No game with such files was tried yet.
+
+**Tried in `steamos-own-20270102-004230`: Open Brush starts, its picture is broken into blocks.** It reaches VR about 25 s after Android's start and needs 5 to 9 ms on the graphics chip per picture, with 1298 MB of memory free. No faults of the graphics chip.
+
+**The blocks, a conclusion and not yet measured.** They look like Gorilla Tag's and Beat Saber's (see "The stripes"). Beat Saber, also made with Unity and OpenXR, showed how SteamVR stores a picture that may be seen in another format: plain rows, because SteamVR gives the driver no list of formats, while the game's side has a list and is compressed. Steam's games have the display layer, which adapts their side. Android apps do not. `hello_xr` does not show it; probably it does not ask for such pictures.
+
+**New: SteamVR's side adapts while an Android app runs.** The watcher of the containers makes `/run/android-app`. As long as it is there, the layer in SteamVR's compositor adds the missing list (RGBA or BGRA, each plain and sRGB) to shared pictures that may change their format and have none. Only on the Quest 3. `quest3/src/android_check.c` tests it in the GitHub build. In `kernel.log`: `shared images: of an Android app` with the size, and `q2quest : swapchain` with what the app asked for. Needs the GitHub build, not tried yet.
 
 **Recordings are dark: the brightness curve was undone twice.** `q3view.frag` (test 45) turns the screens' picture into the picture for screenshots and recordings. It was written for a source without a curve of its own (`f44`, `B8G8R8A8_UNORM`, all logs up to 04:24). In `steamos-own-20270101-141553` the source is `f50`, `B8G8R8A8_SRGB`. The graphics chip then undoes the curve when it reads, and the shader did it again: dark colours get much darker, and colours shift. The display layer now prepares the step for both kinds and chooses by the source. Tried in `steamos-own-20270101-174135`: the recording went through the new step (`into 1920x1080 f43 as f43 from 3264x1744 f50 as f50`) and was still dark, so this was not the only cause.
 
