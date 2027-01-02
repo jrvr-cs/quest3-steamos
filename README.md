@@ -26,6 +26,7 @@ This runs the Steam Frame's ARM version of SteamOS on the Quest 3. It is not an 
 | Wi-Fi, speakers, headphone socket, microphones | Works. The microphone of a wired headset does not |
 | Bluetooth | Works. SteamOS stopped once while headphones connected, cause unknown |
 | Windows VR games | Gorilla Tag and Beat Saber run, below full speed |
+| Quest games (`.apk` files) | Work, tried with three apps. See [Quest games](#quest-games) |
 | Sleep, waking by putting the headset on | Works |
 | Screenshots | Work |
 | Recordings | Work. The video chip makes them, switched on by itself after each start. `record cpu` in the terminal goes back to the processor |
@@ -37,6 +38,26 @@ Details and open points: [docs/Quest3-Status.md](docs/Quest3-Status.md).
 ## Starting it
 
 On Windows, `python quest3\installer.py` (needs `python -m pip install pillow zstandard`) opens a window that downloads and copies what is needed and starts SteamOS. It can also back up Quest OS and put SteamOS on the headset.
+
+## Quest games
+
+Apps and games made for the Quest run inside SteamOS through Lepton, Valve's own Android.
+
+1. Install **Lepton Development** from your Steam library (under Tools).
+2. Put the game's `.apk` file into the **Downloads** folder in SteamOS. If the game has `.obb` files, put them into the same folder.
+3. Open the SteamVR menu, choose the page **Android apps** and press the game. The first start takes up to 5 minutes. **Stop** on the same page ends it.
+
+In the terminal, `apk` lists the games, `apk start NAME` starts one and `apk stop` ends it.
+
+| Kind of game | Status |
+| --- | --- |
+| Newer games (OpenXR) | Open Brush and the test app `hello_xr` run well |
+| Older games (Meta's VrApi, OpenGL ES) | One tried: picture, hands, buttons and vibration work, at about 72 Hz. If the hands sit wrong in another game, `apk hands` corrects them for that game |
+| Older games that use Vulkan | Not supported |
+| Games with `.obb` files | Built in, not tried yet |
+| Games that check for a purchase in Meta's store | Do not work. This project does not go around that check |
+
+Only use games you are allowed to use. No games are in this repository.
 
 ## Safety rules
 
