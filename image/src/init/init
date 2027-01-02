@@ -5473,47 +5473,6 @@ class Refreshes:
         say('measured refreshes: asked %d times, one every %.3f ms, the number and its time differ by %.2f to %.2f ms, %d times by more than 1 ms, %d times by a whole refresh, number went back %d times' % (len(seen),
             1000 * each, min(off), max(off), sum(abs(v) > 1 for v in off), sum(abs(v) > 600 * each for v in off), sum(b[1] < a[1] for a, b in zip(seen, seen[1:]))))
 refreshes = Refreshes()
-class Told:
-    NAMES = ('as before', 'after the refresh', 'at once'); EACH, SETTLE, ROUNDS, LEAST = 10, 2, 4, 1000
-    def __init__(s, path='/dev/shm/q3told'): s.path, s.mem, s.kind, s.kept = path, None, 0, None; s.clear()
-    def clear(s): s.sums = [[0, 0] for _ in s.NAMES]; s.turns = 0; s.since = None; s.start = s.last = None
-    def open(s):
-        if s.mem: return True
-        try:
-            with open(s.path, 'r+b') as f: s.mem = mmap.mmap(f.fileno(), 4096)
-        except (OSError, ValueError): return False
-        return True
-    def counts(s): return struct.unpack_from('<4Q', s.mem, 8)
-    def use(s, kind): s.kind = kind; struct.pack_into('<Q', s.mem, 0, kind)
-    def begin(s, now): s.since = now; s.start = s.last = None; s.seen = [0, 0]
-    def leave(s):
-        if s.since is None: return
-        if s.kept is None: s.use(0)
-        s.clear()
-    def step(s, now, read, say=log):
-        if not s.open(): return
-        if s.since is None: s.use(s.kept or 0); s.begin(now)
-        if now - s.since < s.SETTLE: return
-        fr = sorted(read(128), key=lambda x: x.index)[:-4]
-        if not fr: return
-        if s.last is None: s.last = fr[-1].index; s.start = s.counts(); return
-        new = [x for x in fr if x.index > s.last]
-        if new: s.last = new[-1].index
-        s.seen[0] += len(new); s.seen[1] += sum(not x.presents for x in new)
-        if now - s.since < s.EACH: return
-        told = [b - a for a, b in zip(s.start, s.counts())]; n = max(1, told[0])
-        say('measured message, %s: %d of %d pictures not shown; it came %.1f ms after the refresh, %d of %d times before the next one, %d within 1 ms of it' % (s.NAMES[s.kind], s.seen[1], s.seen[0], told[3] / n / 1000, told[1], told[0], told[2]))
-        if s.kept is None:
-            s.sums[s.kind][0] += s.seen[0]; s.sums[s.kind][1] += s.seen[1]; s.turns += 1
-            if s.turns < s.ROUNDS * len(s.NAMES): s.use(s.turns % len(s.NAMES))
-            else: s.choose(say)
-        s.begin(now)
-    def choose(s, say):
-        rates = [lost / n if n >= s.LEAST else 1 for n, lost in s.sums]; best = min(range(len(rates)), key=lambda k: rates[k])
-        s.kept = best if s.sums[0][0] >= s.LEAST and rates[best] < rates[0] / 2 else 0
-        s.use(s.kept)
-        say('measured message, all together: %s; from now on %s' % (', '.join('%s %d of %d' % (name, lost, n) for name, (n, lost) in zip(s.NAMES, s.sums)), s.NAMES[s.kept]))
-told = Told(); t_told = 0
 def where_report():
     if not power_menu: return
     for origin, name in ((0, 'seated'), (1, 'standing'), (2, 'raw')):
@@ -5584,7 +5543,7 @@ mm = None; oss = False; press = Press(); count = None; fresh = 0.0; asked = requ
 tick = 0; stream = seen = False
 def step():
     # everything but the buttons
-    global asked, beat, power_menu, streams, seen_edges, t_edges, timings, t_timing, t_told, t_tune, tuner, shapes
+    global asked, beat, power_menu, streams, seen_edges, t_edges, timings, t_timing, t_tune, tuner, shapes
     r = (asked, '')
     try:
         r = request(); now = time.time()
@@ -5647,10 +5606,6 @@ def step():
             if os.path.exists(STREAM): choice_report(frames(128)); refreshes.report()
             else: where_report()
         except Exception as e: log('frame timing: %s' % e); timings = None
-    if timings and time.time() - t_told > 1:
-        t_told = time.time()
-        try: told.step(time.monotonic(), frames) if os.path.exists(STREAM) else told.leave()
-        except Exception as e: log('measured message: %s' % e)
     if timings and tuner and time.time() - t_tune > 10:
         t_tune = time.time()
         try:
