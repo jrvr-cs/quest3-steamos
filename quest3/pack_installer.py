@@ -27,7 +27,7 @@ def imports(names):
                 elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
                     found.add(node.module)
     known = set(sys.stdlib_module_names)
-    return sorted({name for name in found if name.split(".")[0] in known} | {"PIL.Image", "PIL.ImageTk", "zstandard", "tkinter.messagebox", "tkinter.ttk", "encodings.idna"})
+    return sorted({name for name in found if name.split(".")[0] in known} | {"PIL.Image", "PIL.ImageTk", "zstandard", "tkinter.messagebox", "tkinter.simpledialog", "tkinter.ttk", "encodings.idna"})
 
 
 def pack(target):
