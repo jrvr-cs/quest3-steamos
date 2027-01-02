@@ -4,6 +4,7 @@
 #define XR_NO_PROTOTYPES
 #include <dlfcn.h>
 #include <math.h>
+#include <stdio.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
@@ -20,6 +21,7 @@
 #define say(...) __android_log_print(ANDROID_LOG_INFO, "q3oldvr", __VA_ARGS__)
 #define LOADER "/data/steamvr/runtime/bin/androidarm64/libopenxr_loader.so"
 #define IMAGES 8
+int __system_property_get(const char *name, char *out);
 #define LAYERS 8
 
 #define CALLS(X) X(xrDestroyInstance) X(xrGetInstanceProperties) X(xrGetSystem) X(xrEnumerateViewConfigurationViews) \
@@ -898,6 +900,39 @@ API int vrapi_GetCurrentInputState(void *ovr, uint32_t id, StateHead *out)
 	leave();
 	return OK;
 }
+static XrQuaternionf about(int axis, float degrees)
+{
+	float half = degrees / 114.59156f, s = sinf(half);
+	return (XrQuaternionf){ axis == 0 ? s : 0, axis == 1 ? s : 0, axis == 2 ? s : 0, cosf(half) };
+}
+static XrPosef wish(int side)
+{
+	static XrTime asked;
+	static int set[6];
+	XrTime t = now();
+	if (!asked || t - asked > 300000000) {
+		char text[92] = "";
+		int got[6] = { 0 };
+		asked = t;
+		if (__system_property_get("debug.q3oldvr.hands", text) < 1 || sscanf(text, "%d %d %d %d %d %d", got, got + 1, got + 2, got + 3, got + 4, got + 5) != 6) memset(got, 0, sizeof got);
+		for (int k = 0; k < 6; k++) { int most = k < 3 ? 180 : 200; got[k] = got[k] > most ? most : got[k] < -most ? -most : got[k]; }
+		if (memcmp(set, got, sizeof set)) say("hands: up %d, roll %d, turn %d degrees, forward %d, raise %d, inward %d mm", got[0], got[1], got[2], got[3], got[4], got[5]);
+		memcpy(set, got, sizeof set);
+	}
+	int way = side ? 1 : -1;
+	XrPosef turn = { about(1, way * set[2]), { 0, 0, 0 } }, lift = { about(0, set[0]), { 0, 0, 0 } }, roll = { about(2, way * set[1]), { 0, 0, 0 } };
+	XrPosef out = after(after(turn, lift), roll);
+	out.position = (XrVector3f){ -way * set[5] / 1000.f, set[4] / 1000.f, -set[3] / 1000.f };
+	return out;
+}
+static void compare(int side, const Body *aim, const Body *grip)
+{
+	static int told[2];
+	if (told[side]++) return;
+	XrPosef p = after(back(new_pose(grip->pose)), new_pose(aim->pose));
+	XrVector3f ray = turned(p.orientation, (XrVector3f){ 0, 0, -1 }), top = turned(p.orientation, (XrVector3f){ 0, 1, 0 });
+	say("%s hand, aim seen from the grip: forward %.3f %.3f %.3f, up %.3f %.3f %.3f, at %.3f %.3f %.3f m", side ? "right" : "left", ray.x, ray.y, ray.z, top.x, top.y, top.z, p.position.x, p.position.y, p.position.z);
+}
 API int vrapi_GetInputTrackingState(void *ovr, uint32_t id, double seconds, Tracking *out)
 {
 	if (!out || id < 1 || id > 2) return BAD_PARAMETER;
@@ -906,7 +941,10 @@ API int vrapi_GetInputTrackingState(void *ovr, uint32_t id, double seconds, Trac
 	XrTime time = moment(seconds);
 	memset(out, 0, sizeof *out);
 	out->status = locate(vr.hand[id - 1][1], time, &out->head);
-	if (locate(vr.hand[id - 1][0], time, &aim) & TURN_VALID) out->head.pose.turn = aim.pose.turn;
+	uint32_t seen = locate(vr.hand[id - 1][0], time, &aim);
+	if ((seen & out->status & 15) == 15) compare(id - 1, &aim, &out->head);
+	if (seen & TURN_VALID) out->head.pose.turn = aim.pose.turn;
+	if (out->status & TURN_VALID) out->head.pose = old_pose(after(new_pose(out->head.pose), wish(id - 1)));
 	bool connected = there(id - 1);
 	if (connected) out->status |= CONNECTED;
 	leave();

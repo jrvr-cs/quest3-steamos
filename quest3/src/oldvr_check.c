@@ -34,6 +34,9 @@ int __android_log_print(int level, const char *tag, const char *format, ...)
 	return 0;
 }
 
+static const char *property = "";
+int __system_property_get(const char *name, char *out) { strcpy(out, property); return strlen(property); }
+
 #define MAKE(type) *out = (type)handle++; return XR_SUCCESS
 static XrResult f_init(const XrLoaderInitInfoBaseHeaderKHR *info) { return XR_SUCCESS; }
 static XrResult f_list(const char *layer, uint32_t room, uint32_t *count, XrExtensionProperties *out)
@@ -289,6 +292,22 @@ int main(void)
 	Tracking hand;
 	CHECK(vrapi_GetInputTrackingState(ovr, 2, 0, &hand) == 0 && (hand.status & 15) == 15);
 	NEAR(hand.head.pose.at.z, 3);
+	struct { const char *text; float x, y, z, side; } wishes[] = { { "90 0 0 0 0 0", 0, 1, 0, 0 }, { "0 0 90 0 0 0", 0, 0, 1, 1 }, { "0 90 0 0 0 0", -1, 0, 0, 0 }, { "0 0 0 100 0 0", -1, 0, 0, 0 }, { "nonsense", -1, 0, 0, 0 } };
+	for (int k = 0; k < 5; k++)
+		for (int id = 1; id < 3; id++) {
+			property = wishes[k].text;
+			rest(310);
+			CHECK(vrapi_GetInputTrackingState(ovr, id, 0, &hand) == 0);
+			XrPosef p = new_pose(hand.head.pose);
+			XrVector3f ray = turned(p.orientation, (XrVector3f){ 0, 0, -1 }), top = turned(p.orientation, (XrVector3f){ 0, 1, 0 });
+			NEAR(ray.x, wishes[k].x);
+			NEAR(ray.y, wishes[k].y);
+			NEAR(ray.z, wishes[k].side ? (id == 2 ? 1 : -1) : wishes[k].z);
+			if (k == 1) NEAR(top.y, 1);
+			if (k == 2) NEAR(top.z, id == 2 ? 1 : -1);
+			NEAR(p.position.x, k == 3 ? .9 : 1);
+		}
+	property = "";
 	CHECK(vrapi_SetHapticVibrationSimple(ovr, 1, .5f) == 0 && fake.buzzes == 1 && vrapi_SetHapticVibrationSimple(ovr, 1, 0) == 0 && fake.buzzes == 0);
 	uint32_t count = 0;
 	Vec3 corner[4];
