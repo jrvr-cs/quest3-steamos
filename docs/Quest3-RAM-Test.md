@@ -935,7 +935,60 @@ Pink means the PC's YCbCr picture reaches the screen unconverted. The sharp midd
 
 **New: plain drawing from the start of a stream**, 3 s in, in place of changing every 15 s. It lost no picture in two streams. The guard stays: if SteamVR ends meanwhile, it draws as before until the next `stream on`. The log tells every 30 s how many pictures were not shown.
 
-The headset went to sleep 72 s into this stream: "taken off" for 60 s, and the head had turned less than 4 degrees in 20 s. It woke up by "put on". Whether it was worn meanwhile is open; the log now tells how far the head turned. Data from the PC also stopped several times for 0.4 to 2 s between 22 and 27 s, cause open.
+The headset went to sleep 72 s into this stream: "taken off" for 60 s, and the head had turned less than 4 degrees in 20 s. It woke up by "put on". Whether it was worn meanwhile is open; the log now tells how far the head turned. Data from the PC also stopped several times for 0.4 to 2 s between 22 and 27 s, cause open. The wearer confirmed later that the headset was taken off then, so going to sleep was right.
+
+**Tried in `steamos-own-20270101-232244`: the colours are right and sharp, with the menu open and closed, and no picture is lost (0 of 6518 in 92 s). The wearer still does not find it playable, and it froze.** The log shows two causes that are left:
+
+- **The head is predicted for the wrong moment.** With plain drawing SteamVR hands a picture over 0.8 ms after the refresh, before it was 10.9 ms. That misses the next refresh, so a picture reaches the screens 42 ms after the tick it belongs to in place of 28 (`tick -> on the panel`). The poses were still meant for 25 ms (22 to 34 measured). The world is therefore drawn about 14 ms behind the head: 1.4 degrees at a turn of 100 degrees per second.
+- **The cable connection broke off.** 28.8 s into the stream the PC's port suspended and reset the USB connection ("Abnormal USB Reset"). No data came for about 7 s, and the PC counted 467 of 1093 pictures as not received. Nobody touched the plug as far as known. It is the second time (first in `215446`). Whether the cable, the plug or the PC's port causes it is open. In the last 40 s the PC counted almost no loss.
+
+Also seen: the PC calls the headset's decoder slow for about two thirds of the pictures ("DecodeSlow") at about 300 Mbit/s. That adds delay but loses no picture; not looked at yet.
+
+**Tried in `steamos-own-20270101-234038`: a longer prediction is not needed.** For this run `q2vrdash` was to have the head predicted 14 ms further ahead during plain drawing. It was not allowed to write the setting ("Permission denied"), so everything stayed at 25 ms. The wearer still says the world stays in place when turning the head. The change is taken out again.
+
+No picture was lost again (0 of 6205 in 105 s). The world froze when connecting, and the PC's Steam menu did not work. The log shows an old picture without a head position for 186 refreshes at the start, and SteamVR starting no picture several times for 83 to 153 ms just as plain drawing was switched on. Cause open. The wearer sets PC streaming aside here.
+
+**Built for the next try: Quest games (Android apps).** SteamOS runs Android apps with Lepton, Valve's Android in a container, which Steam has already put on this headset. What was missing for the Quest 3:
+
+- **The graphics driver for Android.** `image/prebuilt/q2gpu-android.tar.gz` (Mesa for Android with Turnip, made for the Quest 2 version) lists the Adreno 740 too, but was not in the Quest 3's image; the log said "Valve's Android GPU files in use". It is in now. The start image grows from 88.7 to 95.3 of 96 MiB.
+- **The link to SteamVR.** `steamos-root` had switched `q3s-leptonlog` off. It hands SteamVR's sockets to the container and keeps Android's log. It is on now, with a log of at most 20 MB, because the log lies in memory.
+- **The starter.** `tools/q2apps/apk.py` only ran on a Quest 2. It runs on the Quest 3 too and tells apps "Quest 3".
+- **A command, `apk`:** `apk check` says what is there, `apk get hello` downloads Khronos' small VR test, `apk get brush` Open Brush (both from their makers' GitHub releases), `apk start NAME`, `apk stop`. Everything lands in the log as `quest3-apps`.
+
+The kernel has what Lepton needs: user namespaces, binder with binderfs, ashmem, FUSE, no "paranoid network", no sdcardfs. Not tried on the headset yet.
+
+Limits: games from Meta's store check with Meta's system whether they were bought. That system is not here, so those will mostly not start, and this project does not get around the check. Apps offered as an APK by their makers are the ones to try.
+
+Known gap: in an Android app the left menu button opens Steam's menu in place of the app's, because the compiled driver looks for the Quest 2's name of the service.
+
+**Tried in `steamos-own-20270101-235705`: Android starts, then its main process crashes.** `apk check` finds everything. Lepton 3.3.11 starts Android, the link mirrors SteamVR's three sockets, and after about 10 s `system_server` crashes, in both tries. At that moment it has threads of the OpenGL driver (`libgallium_dri.so`), so graphics had been set up. Without `system_server` Android ends, before the app is installed. The reason is not in the log: `apk` passed on only the last 80 lines, and a crash report begins with the thread that crashed.
+
+**New: `steamos-crash` picks the right lines.** For up to three crashes it passes on the thread that crashed, with signal, message and backtrace, the last 45 lines of that process, and each different error before it once. The whole log is kept in `/var/lib/quest3/apps-logcat.gz` on the headset.
+
+**Found in `steamos-own-20270102-000919`: Android's drawing of its own windows ends the programs.** `com.android.settings` (twice) and `com.android.systemui` ended with "Failed to set damage region on surface …, error=EGL_BAD_ACCESS". Android's `libhwui` calls `eglSetDamageRegionKHR` for each picture and ends the program if that fails. Mesa refuses the call when the buffer's age was not asked for since the last picture, or when a region was already set. Which of the two happens here is not known. `system_server` ended six seconds later; its own message was not in the log, so the same cause is likely but not proven.
+
+**Tried in `steamos-own-20270102-001821`: that error was only a consequence.** With `debug.hwui.use_buffer_age=false` the call was gone, and `com.android.settings`, `com.android.systemui` and `system_server` ended with "GL errors!" instead. The lines before it give the cause: `Failed to allocate (1 x 1)` and `dequeueBuffer failed`, and from Turnip `Unable to open neither /dev/dma_heap/system nor /dev/ion`. Android gets no graphics memory at all. The Quest 2 has `/dev/ion` (kernel 4.19), the Quest 3 has `/dev/dma_heap/system` (kernel 5.10). `init` lists the heaps in podman's settings, but they do not arrive in the container.
+
+**New: Lepton's `mounting.sh` passes `/dev/dma_heap/system` into Android**, in the same place where the script for the Quest 2 already passes `/dev/ion`. The property is removed again. `steamos-crash` now tells each crashed program once, up to six.
+
+**Works in `steamos-own-20270102-002912`: the first Android VR app runs.** `hello_xr` appears about 20 s after `apk start hello`. Its cubes follow the head and the hands as they should. No program crashed.
+
+| | |
+|---|---|
+| Android's start | 6 s, the app's first window 3 s later |
+| Pictures | one every 13.6 ms (72 Hz), 2.3 ms on the graphics chip |
+| Pictures shown once, twice, never | 33, 13, 14 of 60 |
+| Memory free for programs while it runs | 2448 MB |
+
+Not solved: the uneven showing of pictures, as in the headset's other games. A large app was not tried yet; the next is Open Brush.
+
+**New: extra data files (OBB).** Valve's page for developers (`steamframe/apk_upload`) wants them in a folder `obb` beside the APK. `apk.py` reads the app's package name from its manifest, collects its files and puts them there, in the folder Lepton gets as the app's install path. It takes, from the APK's own folder:
+
+- `*.<package>.obb`, beside the APK or in `obb`
+- every `.obb` in `<package>`, `obb/<package>` or `Android/obb/<package>`
+- every `.obb` in `obb`, if only one APK is in that folder
+
+Files of an older version are removed from the copy, never from the user's folder. `/home` lies on the btrfs partition, the only one for data in the log, so a copy should take no extra room. What Lepton does with the folder was not read in its source; the log now shows its lines with `obb` and where the files are. Not tried on the headset yet.
 
 **Recordings are dark: the brightness curve was undone twice.** `q3view.frag` (test 45) turns the screens' picture into the picture for screenshots and recordings. It was written for a source without a curve of its own (`f44`, `B8G8R8A8_UNORM`, all logs up to 04:24). In `steamos-own-20270101-141553` the source is `f50`, `B8G8R8A8_SRGB`. The graphics chip then undoes the curve when it reads, and the shader did it again: dark colours get much darker, and colours shift. The display layer now prepares the step for both kinds and chooses by the source. Tried in `steamos-own-20270101-174135`: the recording went through the new step (`into 1920x1080 f43 as f43 from 3264x1744 f50 as f50`) and was still dark, so this was not the only cause.
 
