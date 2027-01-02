@@ -1,0 +1,95 @@
+#!/bin/bash
+home=${APPS_HOME:-/home/steamos}
+lepton=$home/.local/share/Steam/steamapps/common/Lepton
+starter=/usr/lib/q3sapps/apk.py
+unit=q3s-apk-game
+logs=/var/log/q3s/lepton
+parts=/usr/share/guestos/android/vendor
+khronos=https://github.com/KhronosGroup/OpenXR-SDK-Source/releases/download/release-1.1.67/hello_xr-Vulkan-release-1.1.67.apk
+brush=https://github.com/icosa-foundation/open-brush/releases/download/2.35.0/OpenBrush_Quest_2.35.0.apk
+say() { echo "$*"; echo "quest3-apps: $*" > /dev/kmsg; }
+note() { while IFS= read -r line; do echo "quest3-apps: | ${line:0:400}" > /dev/kmsg; done; }
+as_user() { runuser -u steamos -- env XDG_RUNTIME_DIR=/run/user/1000 "$@"; }
+apps() { find "$home" -maxdepth 3 -path "$home/.*" -prune -o -path "$home/Applications/q3s-*" -prune -o -type f -iname '*.apk' -print 2>/dev/null | sort; }
+pick() {
+  local found
+  [ ! -f "$1" ] || { realpath "$1"; return; }
+  mapfile -t found < <(apps | awk -F/ -v want="$1" 'index(tolower($NF), tolower(want))')
+  [ ${#found[@]} = 1 ] && { echo "${found[0]}"; return; }
+  [ ${#found[@]} = 0 ] && echo "No app called '$1'. 'apk' lists them." >&2 || echo "More than one fits: ${found[*]##*/}" >&2
+  return 1
+}
+check() {
+  local bad=0
+  [ -x "$lepton/lepton" ] && say "Lepton, Valve's Android: there" || { say "Lepton is missing: install 'Lepton Development' from the Steam library (Tools)"; bad=1; }
+  [ -f $parts/.q2gpu ] && say "graphics driver for Android: there" || { say "the graphics driver for Android is missing"; bad=1; }
+  systemctl is-active -q q3s-leptonlog && say "link to SteamVR: on" || { say "the link to SteamVR is off"; bad=1; }
+  pgrep -x steam > /dev/null && say "Steam: runs" || { say "Steam does not run"; bad=1; }
+  pgrep -x vrserver > /dev/null && say "SteamVR: runs" || { say "SteamVR does not run: vr start"; bad=1; }
+  as_user timeout 60 podman info --format '{{.Store.GraphDriverName}} {{.Host.OCIRuntime.Name}}' > /tmp/quest3-apps.podman 2>&1 && say "containers: $(tail -n 1 /tmp/quest3-apps.podman)" ||
+    { say "containers do not work: $(tail -n 1 /tmp/quest3-apps.podman)"; bad=1; }
+  say "free: $(df -h --output=avail / | tail -n 1 | xargs) on the disk, $(awk '/^MemAvailable/ { print int($2 / 1024) }' /proc/meminfo) MB of memory"
+  ls -la /dev/kgsl-3d0 /dev/ashmem /dev/binder* /dev/dma_heap/ 2>&1 | note
+  return $bad
+}
+tell() {
+  journalctl -u $unit -b --no-pager -o cat 2>/dev/null | tail -n 60 | note
+  find "$home/Applications" "$home"/.local/share/Steam/steamapps/compatdata/*/external/Android/obb -name '*.obb' -printf '%M %u %s %p\n' 2>/dev/null | head -n 12 | note
+  find "$lepton" -maxdepth 3 \( -name '*.sh' -o -name lepton \) -type f -exec grep -n -i 'obb' {} + 2>/dev/null | head -n 25 | note
+  tail -n 15 $logs/watch.txt 2>/dev/null | note
+  tail -n 15 $logs/*-relay.log 2>/dev/null | note
+  cat $logs/*-logcat.log 2>/dev/null | grep -a -i -E 'FATAL EXCEPTION|AndroidRuntime|openxr|steamvr|vulkan|turnip|gralloc|MESA|Start proc|Fatal signal|>>> ' | grep -a -v ' F DEBUG .* name: .*:[a-z$]*[0-9] ' | tail -n 60 | note
+  python3 /opt/quest3/crash $logs/*-logcat.log 2>&1 | note
+  mkdir -p /var/lib/quest3
+  cat $logs/*-logcat.log 2>/dev/null | gzip > /var/lib/quest3/apps-logcat.gz
+}
+start() {
+  local app state=
+  app=$(pick "$1") || return 1
+  check || { echo "Something is missing, see above."; return 1; }
+  rm -f $logs/*-logcat.log
+  say "starting ${app##*/}, the first time takes up to 5 minutes"
+  python3 -B $starter "$app" 2>&1 | tee /tmp/quest3-apps.start | note
+  [ "${PIPESTATUS[0]}" = 0 ] || { say "it did not start: $(tail -n 1 /tmp/quest3-apps.start)"; return 1; }
+  say "$(grep '^extra data' /tmp/quest3-apps.start)"
+  for ((n = 0; n < 65; n++)); do
+    sleep 5
+    systemctl is-active -q $unit || { say "it ended after $((n * 5 + 5)) s"; tell; return 1; }
+    if [ -z "$state" ] && pgrep -f 'conmon .*-n lepton-' > /dev/null; then state=android; say "Android starts"; fi
+    if grep -a -q 'xrBeginSession\|XR_SESSION_STATE_FOCUSED\|VRApplication_Scene' $logs/*-logcat.log 2>/dev/null; then
+      say "the app is in VR after $((n * 5 + 5)) s"
+      sleep 10
+      break
+    fi
+  done
+  tell
+  say "it runs, 'apk stop' ends it"
+}
+[ "$(id -u)" = 0 ] || [ -n "$APPS_HOME" ] || exec sudo "$0" "$@"
+case ${1:-} in
+  check) check ;;
+  get)
+    case ${2:-} in
+      hello) from=$khronos ;;
+      brush) from=$brush ;;
+      *) echo "apk get hello   a small VR test from Khronos, 10 MB"; echo "apk get brush   Open Brush, painting in VR, 300 MB"; exit 1 ;;
+    esac
+    as_user mkdir -p "$home/Downloads"
+    as_user curl -fL --proto '=https' --progress-bar -o "$home/Downloads/${from##*/}.part" "$from" && as_user mv "$home/Downloads/${from##*/}.part" "$home/Downloads/${from##*/}" && say "${from##*/} is in Downloads" ||
+      { say "the download failed"; exit 1; }
+    ;;
+  start) [ -n "${2:-}" ] || { echo "apk start NAME"; exit 1; }; start "$2" ;;
+  stop) systemctl stop $unit 2>/dev/null; say "stopped" ;;
+  log) tell; echo "The details are in the log." ;;
+  *)
+    echo "apk check        is everything there for Android apps?"
+    echo "apk get hello    downloads a small test app"
+    echo "apk start NAME   starts an app, a part of its name is enough"
+    echo "apk stop         ends it"
+    echo
+    echo "A game with extra data: put its .obb files beside its .apk, in the same folder."
+    echo
+    echo "Apps found in your folders, such as Downloads:"
+    apps | sed 's#.*/#  #'
+    ;;
+esac

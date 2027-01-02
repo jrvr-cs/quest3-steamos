@@ -1,0 +1,59 @@
+#!/usr/bin/python3
+import re
+import sys
+
+ROW = re.compile(r"(\d\d-\d\d \d\d:\d\d:\d\d\.\d+) +(\d+) +(\d+) ([VDIWEF]) (.*)")
+NOISE = re.compile(r"runtime\.cc:|attemptIncStrongHandle|VINTF manifest|TrafficController|cutils-trace")
+
+
+def crashes(rows):
+    found, now = [], None
+    for at, row in enumerate(rows):
+        if not row or not row[5].startswith("DEBUG"):
+            continue
+        text = row[5].split(":", 1)[-1].strip()
+        if text.startswith("*** ***"):
+            now = {"at": at, "lines": [], "pid": None, "threads": 0, "by": row[2]}
+            found.append(now)
+            continue
+        if now is None or row[2] != now["by"]:
+            continue
+        who = re.match(r"pid: (\d+), tid: (\d+), name: (.*)", text)
+        if who:
+            now["threads"] += 1
+            now["pid"] = now["pid"] or who[1]
+        if now["threads"] < 2 and not re.match(r"(x\d+|lr|sp) ", text):
+            now["lines"].append(text)
+    return found
+
+
+def report(lines, before=25, most=6):
+    rows = [ROW.match(line) for line in lines]
+    out, told = [], set()
+    kinds = {}
+    for crash in crashes(rows):
+        name = next((line.split(">>>")[-1] for line in crash["lines"] if ">>>" in line), "")
+        kinds.setdefault(name, crash)
+    for number, crash in enumerate(list(kinds.values())[:most], 1):
+        out.append(f"== crash {number}, process {crash['pid']}")
+        out += [line for line in crash["lines"] if line][:32]
+        own = [row[0] for row in rows[:crash["at"]] if row and row[2] == crash["pid"] and not NOISE.search(row[5])]
+        out.append(f"== its last lines of {len(own)}")
+        out += own[-before:]
+        told.update(own[-before:])
+    first = next((n for n, row in enumerate(rows) if row and row[5].startswith("DEBUG")), len(rows))
+    bad, seen = [], set()
+    for row in rows[:first]:
+        if row and row[4] in "EF" and not NOISE.search(row[5]) and row[0] not in told:
+            kind = re.sub(r"\d+|0x\w+", "#", row[5])
+            if kind not in seen:
+                seen.add(kind)
+                bad.append(row[0])
+    out.append(f"== different errors before it: {len(bad)}")
+    return out + bad[-60:]
+
+
+if __name__ == "__main__":
+    for name in sys.argv[1:]:
+        with open(name, encoding="utf-8", errors="replace") as file:
+            print("\n".join(report(file.read().splitlines())))

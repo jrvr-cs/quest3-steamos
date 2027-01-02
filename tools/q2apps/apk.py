@@ -24,6 +24,7 @@ ERROR = Path('/run/q2-apk-error')   # shown by the panel
 HERE = Path(__file__).resolve().parent
 LAYER = Path('/usr/share/q2quest')
 UNIT = 'q2-apk-game'
+MODEL = 'Quest 3' if Path('/etc/quest3').exists() else 'Quest 2'
 EYE_SCALE = 0.85
 PACK_EYES_LOADER = 'fb0a743ce293707a6d1a94e5fef2bc87b60ee8aa'
 AS_USER = ['runuser', '-u', 'steamos', '--']
@@ -144,7 +145,7 @@ def command(apk, folder, number, quest, loader, steam_env, steam_limits):
            'STEAM_COMPAT_CLIENT_INSTALL_PATH': STEAM, 'STEAM_COMPAT_LIBRARY_PATHS': STEAM / 'steamapps'}
     env |= {k: steam_env[k] for k in ('DISPLAY', 'DBUS_SESSION_BUS_ADDRESS') if k in steam_env}
     if quest:
-        env |= {'LEPTON_Q2_MODEL': 'Quest 2', 'LEPTON_Q2_MANUFACTURER': 'Oculus'}
+        env |= {'LEPTON_Q2_MODEL': MODEL, 'LEPTON_Q2_MANUFACTURER': 'Oculus'}
     if loader:
         env['LEPTON_Q2_XRLOADER'] = loader
     return ['systemd-run', '--unit=' + UNIT, '--collect', '-p', 'User=steamos', '-p', 'Group=steamos', '-p', 'Delegate=yes',
@@ -228,8 +229,8 @@ def main():
         quest, loader = inspect_apk(args.apk)
         print(int(quest), loader)
         return
-    if 'androidboot.hardware=hollywood' not in Path('/proc/cmdline').read_text().split() or os.getuid():
-        parser.error('Run as root on a Quest 2')
+    if not (Path('/etc/quest3').exists() or 'androidboot.hardware=hollywood' in Path('/proc/cmdline').read_text().split()) or os.getuid():
+        parser.error('Run as root on a headset')
     ERROR.unlink(missing_ok=True)
     try:
         launch(args.apk or take_request())

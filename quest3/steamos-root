@@ -1,6 +1,6 @@
 cp /etc/quest3 $NR/etc/quest3
 echo quest3 > $NR/etc/hostname
-for name in hardware adb flatpak leptonlog; do rm -f $W/multi-user.target.wants/q3s-$name.service; done
+for name in hardware adb flatpak; do rm -f $W/multi-user.target.wants/q3s-$name.service; done
 ln -sf /dev/null $W/etc.mount
 mkdir -p $W/q3s-klog.service.d
 cat > $W/q3s-klog.service.d/quest3.conf <<'CONF'
@@ -108,6 +108,10 @@ cp /etc/quest3-bt $NR/usr/bin/bt
 cp /etc/quest3-floor $NR/opt/quest3/floor
 cp /etc/quest3-jumps $NR/opt/quest3/jumps
 cp /etc/quest3-record $NR/usr/bin/record
+cp /etc/quest3-apps $NR/usr/bin/apk
+cp /etc/quest3-crash $NR/opt/quest3/crash
+: > $NR/var/lib/q3s/lepton_nopc
+[ ! -e $NR/usr/bin/q3sleptonlog ] || sed -i 's/head -c 200000000 /head -c 20000000 /' $NR/usr/bin/q3sleptonlog
 printf '[Unit]\nDescription=Quest 3: recordings use the video chip\nAfter=basic.target\n\n[Service]\nExecStart=/usr/bin/record auto\n' > $W/quest3-record.service
 ln -sf ../quest3-record.service $W/multi-user.target.wants/
 cp /etc/quest3-stream $NR/usr/bin/stream
