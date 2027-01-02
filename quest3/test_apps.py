@@ -147,7 +147,7 @@ class Apps(unittest.TestCase):
     def test_waiting_for_vr_ends(self):
         script = (HERE / "steamos-apps").read_text(encoding="utf-8")
         body = re.search(r"^start\(\) \{.*?^\}\n", script, re.M | re.S)[0]
-        for log, said, never in (("I ActivityManager: Start proc 1185:com.a.b/u0a1 for", "it did not go into VR", "the app is in VR"), ("Start proc 1:com.a.b/u0 x\nxrBeginSession", "the app is in VR", "did not go into VR"), ("Start proc 1:com.a.b/u0 x\nI q3oldvr : session runs", "the app is in VR", "did not go into VR"), ("Start proc 1:com.a.b/u0 x\nI q3oldvr : session waits", "did not go into VR", "the app is in VR"), ("nothing", "it did not go into VR", "the app opened")):
+        for log, said, never in (("I ActivityManager: Start proc 1185:com.a.b/u0a1 for", "it did not go into VR", "the app is in VR"), ("Start proc 1:com.a.b/u0 x\nxrBeginSession", "the app is in VR", "did not go into VR"), ("Start proc 1:com.a.b/u0 x\nI q3oldvr : eye 0: picture of 1, part", "the app is in VR", "did not go into VR"), ("Start proc 1:com.a.b/u0 x\nI q3oldvr : session runs", "did not go into VR", "the app is in VR"), ("Start proc 1:com.a.b/u0 x\nI q3oldvr : session waits", "did not go into VR", "the app is in VR"), ("nothing", "it did not go into VR", "the app opened")):
             with tempfile.TemporaryDirectory() as folder:
                 place = pathlib.Path(folder).as_posix()
                 tools = (f'logs="{place}"; unit=x; APPS_STEP=0; switch="{place}/s"; starter=x; pick() {{ echo /a/b.apk; }}; check() {{ :; }}; tell() {{ :; }}; note() {{ cat > /dev/null; }}; say() {{ echo "$*"; }}; systemctl() {{ :; }}; '
@@ -183,6 +183,7 @@ class Apps(unittest.TestCase):
         root = (HERE / "steamos-root").read_text(encoding="utf-8")
         self.assertIn("cp /etc/quest3-apps $NR/usr/bin/apk", root)
         self.assertIn("cp /etc/quest3-oldvr.so $NR/opt/quest3/oldvr.so", root)
+        self.assertIn("! systemctl is-active -q $unit || tell; systemctl stop $unit", (HERE / "steamos-apps").read_text(encoding="utf-8"))
         self.assertIn("cp /etc/quest3-systemactivities.apk $NR/opt/quest3/systemactivities.apk", root)
         self.assertIn("cp /etc/quest3-crash $NR/opt/quest3/crash", root)
         self.assertNotIn("leptonlog;", root.split("for name in hardware", 1)[1].split("\n", 1)[0])
