@@ -49,6 +49,74 @@ class Launcher(unittest.TestCase):
             with self.assertRaises(ValueError):
                 apk.inspect_apk(path)
 
+    def manifest(self, package, wide):
+        words = ['package', 'manifest', package]
+        offsets, body = [], b''
+        for word in words:
+            offsets.append(len(body))
+            body += struct.pack('<H', len(word)) + word.encode('utf-16-le') + b'\0\0' if wide else bytes([len(word), len(word)]) + word.encode() + b'\0'
+        body += bytes(-len(body) % 4)
+        pool = struct.pack('<HHIIIIII', 1, 28, 40 + len(body), 3, 0, 0 if wide else 256, 40, 0) + struct.pack('<3I', *offsets) + body
+        none = 0xffffffff
+        start = struct.pack('<HHIIIIIHHHHHH', 0x102, 16, 56, 1, none, none, 1, 20, 20, 1, 0, 0, 0) + struct.pack('<IIIHBBI', none, 0, 2, 8, 0, 3, 2)
+        return struct.pack('<HHI', 3, 8, 8 + len(pool) + len(start)) + pool + start
+
+    def test_package_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for wide in (True, False):
+                self.assertEqual(apk.package_name(self.make(tmp, manifest=self.manifest('com.maker.game_1', wide))), 'com.maker.game_1')
+            whole = self.manifest('com.maker.game', True)
+            for bad in (b'', whole[:60], whole[:-20], self.manifest('../../etc', True), bytes(64)):
+                self.assertEqual(apk.package_name(self.make(tmp, manifest=bad)), '')
+
+    def test_extra_data(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            def put(*names):
+                for name in names:
+                    (tmp / name).parent.mkdir(parents=True, exist_ok=True)
+                    (tmp / name).write_bytes(name.encode())
+            def found(package='com.a.b'):
+                return sorted(x.relative_to(tmp).as_posix() for x in apk.extra_data(tmp / 'one.apk', package))
+            put('one.apk', 'main.1.com.a.b.obb', 'main.1.com.a.bc.obb', 'main.1.xcom.a.b.obb.part', 'com.a.b/data.obb', 'com.a.b/readme.txt', 'com.other/x.obb', 'obb/content_001.obb')
+            self.assertEqual(found(), ['com.a.b/data.obb', 'main.1.com.a.b.obb', 'obb/content_001.obb'])
+            self.assertEqual(found(''), ['obb/content_001.obb'])
+            put('two.apk')
+            self.assertEqual(found(), ['com.a.b/data.obb', 'main.1.com.a.b.obb'])
+
+    def test_stage_extra(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            folder = tmp / 'app'
+            folder.mkdir()
+            file = tmp / 'main.2.com.a.b.obb'
+            file.write_bytes(b'data')
+            (folder / 'obb').mkdir()
+            (folder / 'obb/main.1.com.a.b.obb').write_bytes(b'old')
+            (folder / 'obb/keep.txt').write_bytes(b'')
+
+            def run(cmd, **kwargs):
+                what, rest = cmd[4], [x for x in cmd[5:] if not x.startswith('-')]
+                if what == 'cmp':
+                    return types.SimpleNamespace(returncode=0 if Path(rest[1]).exists() and Path(rest[0]).read_bytes() == Path(rest[1]).read_bytes() else 1)
+                self.assertTrue(kwargs.get('check'))
+                if what == 'cp':
+                    shutil.copyfile(*rest)
+                if what == 'rm':
+                    for x in rest:
+                        Path(x).unlink()
+                return types.SimpleNamespace(returncode=0)
+
+            with mock.patch.object(apk.sp, 'run', side_effect=run) as calls:
+                apk.stage_extra([], folder, 7, tmp)
+                self.assertEqual(calls.call_count, 0)
+                apk.stage_extra([file], folder, 7, tmp)
+                self.assertEqual(sorted(x.name for x in (folder / 'obb').iterdir()), ['keep.txt', 'main.2.com.a.b.obb'])
+                self.assertEqual((folder / 'obb' / file.name).read_bytes(), b'data')
+                before = calls.call_count
+                apk.stage_extra(apk.extra_data(folder / 'game.apk', 'com.a.b') or [folder / 'obb' / file.name], folder, 7, tmp)
+                self.assertEqual(calls.call_count, before)
+
     def test_truncated_elf(self):
         whole = elf(bytes(20))
         self.assertEqual(apk.build_id(whole[:130]), '')

@@ -66,6 +66,83 @@ def inspect_apk(path):
         return quest, build_id(apk.read(loader)) if loader in names else ''
 
 
+def package_name(path):
+    with zipfile.ZipFile(path) as apk:
+        if apk.getinfo('AndroidManifest.xml').file_size > 16 << 20:
+            return ''
+        data = apk.read('AndroidManifest.xml')
+    strings, at = [], 8
+    try:
+        while at < len(data):
+            kind, head, size = struct.unpack_from('<HHI', data, at)
+            if size < 8:
+                return ''
+            if kind == 1:
+                count, _, flags, start = struct.unpack_from('<IIII', data, at + 8)
+                for offset in struct.unpack_from(f'<{count}I', data, at + head):
+                    begin = at + start + offset
+                    if flags & 256:
+                        begin += 2 if data[begin] & 128 else 1
+                        length = data[begin]
+                        begin += 1
+                        if length & 128:
+                            length = (length & 127) << 8 | data[begin]
+                            begin += 1
+                        strings.append(data[begin:begin + length].decode('utf-8', 'replace'))
+                    else:
+                        length, = struct.unpack_from('<H', data, begin)
+                        begin += 2
+                        if length & 0x8000:
+                            length = (length & 0x7fff) << 16 | struct.unpack_from('<H', data, begin)[0]
+                            begin += 2
+                        strings.append(data[begin:begin + 2 * length].decode('utf-16-le', 'replace'))
+            if kind == 0x102:
+                _, name, first, step, count = struct.unpack_from('<IIHHH', data, at + 16)
+                if strings[name] != 'manifest':
+                    return ''
+                for i in range(count):
+                    _, key, raw = struct.unpack_from('<III', data, at + 16 + first + i * step)
+                    if strings[key] == 'package' and raw < len(strings):
+                        return strings[raw] if re.fullmatch(r'[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+', strings[raw]) else ''
+                return ''
+            at += size
+    except (struct.error, IndexError):
+        pass
+    return ''
+
+
+def extra_data(path, package):
+    here = path.parent
+    alone = sum(x.suffix.lower() == '.apk' for x in here.iterdir()) == 1
+    own = [here / package, here / 'obb' / package, here / 'Android/obb' / package] if package else []
+    found = {}
+    for folder in (here, here / 'obb', *own):
+        try:
+            files = sorted(folder.iterdir())
+        except OSError:
+            continue
+        for file in files:
+            if file.suffix.lower() != '.obb' or not file.is_file():
+                continue
+            if folder in own or package and file.name.endswith(f'.{package}.obb') or alone and folder == here / 'obb':
+                found.setdefault(file.name, file)
+    return list(found.values())
+
+
+def stage_extra(files, folder, number, caches=Path('/var/lib/q2')):
+    target = folder / 'obb'
+    if not files or any(x.parent == target for x in files):
+        return
+    sp.run([*AS_USER, 'mkdir', '-p', str(target)], check=True)
+    names = {x.name for x in files}
+    old = [str(x) for x in target.iterdir() if x.name not in names and x.suffix.lower() == '.obb']
+    if old:
+        sp.run([*AS_USER, 'rm', '-f', '--', *old], check=True)
+    for file in files:
+        stage(file, target / file.name, caches / f'apk-{number}-{zlib.crc32(file.name.encode())}.json')
+        sp.run([*AS_USER, 'chmod', 'a+r', str(target / file.name)], check=True)
+
+
 def xr_mode(folder=Path('/var/lib/q2')):
     """True: Oculus mode, False: plain SteamVR.  Chosen in Settings; by default it follows the menu style."""
     def value(name):
@@ -173,7 +250,7 @@ def stage(path, dest, cache):
     if sp.run([*AS_USER, 'cmp', '-s', str(path), str(dest)]).returncode:
         sp.run([*AS_USER, 'cp', '--reflink=auto', str(path), str(dest)], check=True)
     if stamp(path) != source:
-        raise RuntimeError('APK changed during startup')
+        raise RuntimeError(f'{path.name} changed during startup')
     try:
         cache.write_text(json.dumps([source, stamp(dest)]))
     except OSError:
@@ -188,7 +265,7 @@ def launch(path):
         raise RuntimeError('Install "Lepton Development" from your Steam library first')
     # the user's file is only read as that user
     out = sp.run([*AS_USER, sys.executable, '-B', __file__, '--inspect', str(path)], text=True, capture_output=True)
-    found = re.fullmatch(r'([01]) ([0-9a-f]{0,64})\n', out.stdout)
+    found = re.fullmatch(r'([01]) ([0-9a-f]{0,64}) ([A-Za-z0-9_.]*)\n', out.stdout)
     if out.returncode or not found:
         raise ValueError(out.stderr.strip()[-200:] or 'Could not read this app')
     steam = sp.run(['pgrep', '-ox', 'steam'], text=True, capture_output=True).stdout.strip()
@@ -206,6 +283,9 @@ def launch(path):
     sp.run([*AS_USER, 'mkdir', '-p', str(folder), *(str(STEAM / f'steamapps/{d}/{number}') for d in ('compatdata', 'shadercache'))],
            check=True)
     stage(path, folder / 'game.apk', Path('/var/lib/q2') / f'apk-{number}.json')
+    files = extra_data(path, found[3])
+    stage_extra(files, folder, number)
+    print(f'extra data: {len(files)} files, {sum(x.stat().st_size for x in files) >> 20} MB, for {found[3] or "an unknown name"}', flush=True)
     env = dict(x.split('=', 1) for x in Path(f'/proc/{steam}/environ').read_bytes().decode(errors='replace').split('\0') if '=' in x)
     sp.run(command(folder / 'game.apk', folder, number, oculus or found[1] == '1', found[2], env,
                    limits(Path(f'/proc/{steam}/limits').read_text())), check=True)
@@ -227,7 +307,7 @@ def main():
     args = parser.parse_args()
     if args.inspect:
         quest, loader = inspect_apk(args.apk)
-        print(int(quest), loader)
+        print(int(quest), loader, package_name(args.apk))
         return
     if not (Path('/etc/quest3').exists() or 'androidboot.hardware=hollywood' in Path('/proc/cmdline').read_text().split()) or os.getuid():
         parser.error('Run as root on a headset')
