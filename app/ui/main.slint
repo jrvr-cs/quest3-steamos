@@ -1,0 +1,249 @@
+import { Theme, Ease, Look } from "theme.slint";
+import { App, Page, Headset, Stop, Device, CheckLine, Choice, Known, Pad } from "app.slint";
+import { Title-bar, Steps, Tabs, Settings, Cancel-asks } from "bars.slint";
+import { ScrollView, AboutSlint } from "std-widgets.slint";
+import { Label, Part, Select, Button } from "widgets.slint";
+import { App-update-page, Welcome-page, Driver-page, Connect-page, Choose-page, Wrong-page, Checks-page, Locked-page, Backup-page,
+    Backing-up-page, Backup-stopped-page, Meta-offer-page, Meta-updating-page, Meta-stopped-page, Pads-page, Confirm-page, Installing-page, Stopped-page, Done-page, Operation-page } from "setup.slint";
+import { Headset-page, Update-page, Help-page, Dead-page, Horizon-page, Keep-page, Restore-page, Saves-page } from "headset.slint";
+import { T } from "@strings";
+export { App, Page, Headset, Stop, Device, CheckLine, Choice, Known, Pad, Part, Theme, Look, T }
+
+component View inherits Rectangle {
+    in property <Page> page;
+    if page == Page.app-update : App-update-page { }
+    if page == Page.welcome : Welcome-page { }
+    if page == Page.driver : Driver-page { }
+    if page == Page.connect : Connect-page { }
+    if page == Page.choose : Choose-page { }
+    if page == Page.wrong : Wrong-page { }
+    if page == Page.checks : Checks-page { }
+    if page == Page.locked : Locked-page { }
+    if page == Page.backup : Backup-page { }
+    if page == Page.backing-up : Backing-up-page { }
+    if page == Page.backup-stopped : Backup-stopped-page { }
+    if page == Page.meta-offer : Meta-offer-page { }
+    if page == Page.meta-updating : Meta-updating-page { }
+    if page == Page.meta-stopped : Meta-stopped-page { }
+    if page == Page.pads : Pads-page { }
+    if page == Page.confirm : Confirm-page { }
+    if page == Page.installing : Installing-page { }
+    if page == Page.stopped : Stopped-page { }
+    if page == Page.done : Done-page { }
+    if page == Page.headset : Headset-page { }
+    if page == Page.update : Update-page { }
+    if page == Page.help : Help-page { }
+    if page == Page.dead : Dead-page { }
+    if page == Page.horizon : Horizon-page { }
+    if page == Page.keep : Keep-page { }
+    if page == Page.restore : Restore-page { }
+    if page == Page.saves : Saves-page { }
+    if page == Page.operation : Operation-page { }
+}
+
+// The covers behind an installation or a backup: leaning columns, one in two goes down.
+component Wall inherits Rectangle {
+    clip: true;
+    visible: self.opacity > 0.001;
+    // the covers come seconds after the page: they fade in once they are there
+    opacity: App.wall.length > 0 ? App.wall-opacity : 0;
+    animate opacity { duration: Theme.still ? 0ms : (2500ms); easing: ease-in-out; }
+    if App.wall.length > 0 && (App.wall-opacity > 0 || root.opacity > 0.001) : Rectangle {
+        property <length> w: max(root.width * 1.3, 1680px);
+        // the same space beside a column as under each of its covers (covers.rs, GAP and WIDTH)
+        property <length> column: w / 8 / (1 + App.wall-gap);
+        width: w;
+        height: root.height * 1.8;
+        transform-rotation: -12deg;
+        for picture[i] in App.wall : Rectangle {
+            property <length> tall: root-column * picture.height / max(1, picture.width);
+            property <length> root-column: parent.column;
+            property <length> ran: Theme.still ? 0px : mod(animation-tick() / 1ms * 0.015, max(1, tall / 1px)) * 1px;
+            property <int> copies: ceil(parent.height / max(1px, tall)) + 1;
+            x: i * parent.w / 8;
+            width: root-column;
+            y: (mod(i, 2) == 0 ? -ran : ran - tall);
+            for n in copies : Image {
+                x: 0;
+                y: n * tall;
+                width: root-column;
+                height: tall;
+                source: picture;
+            }
+        }
+    }
+}
+
+component Edge inherits TouchArea {
+    in property <int> side;
+    pointer-event(e) => { if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) { App.resize(root.side); } }
+}
+
+export component Main inherits Window {
+    title: App.live ? "Quest3-SteamOS" : "Quest3-SteamOS · UI preview";
+    icon: @image-url("icons/headset.svg");
+    no-frame: true;
+    background: Theme.bg;
+    default-font-family: "Figtree";
+    default-font-size: 16px;
+    min-width: 480px;
+    min-height: 600px;
+    preferred-width: 1280px;
+    preferred-height: 800px;
+
+    // The gallery uses the real shared page components, with sample data only.
+    in property <[string]> preview-pages;
+    in-out property <int> preview-index;
+    callback preview-page(int);
+    in property <string> licence-text;
+    in-out property <bool> licences-open;
+
+    // Two views take turns. A page of the way slides in where the last one leaves; what nobody asked for (an error, a block)
+    // fades in and rises instead. src/gui.rs: Pages.
+    in property <Page> page-a;
+    in property <Page> page-b;
+    in property <float> slot-a;
+    in property <float> slot-b: 1;
+    in property <float> born-a;
+    in property <float> born-b;
+    in property <float> place;
+    in property <float> risen;
+    in property <bool> front-b;
+    property <float> at: place;
+    property <float> up: risen;
+    animate at { duration: Theme.still ? 0ms : (400ms); easing: Ease.soft; }
+    animate up { duration: Theme.still ? 0ms : (300ms); easing: Ease.soft; }
+    property <Page> now: front-b ? page-b : page-a;
+    property <bool> tabbed: now == Page.headset || now == Page.update || now == Page.help || now == Page.dead || now == Page.horizon || now == Page.keep || now == Page.restore || now == Page.saves || now == Page.operation;
+    property <length> top: 44px + (App.step > 0 || tabbed ? 64px : 0px);
+    animate top { duration: Theme.still ? 0ms : (300ms); easing: Ease.soft; }
+
+    Wall { y: root.top; height: root.height - root.top - 52px; }
+    Rectangle {
+        y: root.top;
+        height: root.height - root.top - 52px;
+        clip: true;
+        View {
+            property <float> shown: clamp(root.up - root.born-a + 1, 0, 1);
+            page: root.page-a;
+            x: (root.slot-a - root.at) * parent.width;
+            y: (1 - shown) * 12px;
+            opacity: shown;
+            width: parent.width;
+            height: parent.height;
+            visible: abs(root.slot-a - root.at) < 1;
+        }
+        View {
+            property <float> shown: clamp(root.up - root.born-b + 1, 0, 1);
+            page: root.page-b;
+            x: (root.slot-b - root.at) * parent.width;
+            y: (1 - shown) * 12px;
+            opacity: shown;
+            width: parent.width;
+            height: parent.height;
+            visible: abs(root.slot-b - root.at) < 1;
+        }
+    }
+    if App.step > 0 : Steps { y: root.top - 64px; }
+    if root.tabbed && App.step == 0 : Tabs { y: 44px; page: root.now; }
+
+    // a line that says something was done
+    Rectangle {
+        property <bool> on: App.flash != "";
+        property <string> last;
+        changed on => { }
+        y: root.height - 124px;
+        width: words.preferred-width + 48px;
+        height: 48px;
+        border-radius: 6px;
+        background: Theme.deep;
+        border-width: 1px;
+        border-color: Theme.border;
+        opacity: on ? 1 : 0;
+        visible: self.opacity > 0.01;
+        animate opacity { duration: Theme.still ? 0ms : (200ms); easing: ease-out; }
+        words := Label { text: App.flash; wrap: no-wrap; font-weight: 600; }
+    }
+
+    // The app is a newer one than the last time: the line comes from under the window's edge, stays a while and goes back there
+    Rectangle {
+        property <float> up: App.app-told && root.dark < 0.01 ? 1 : 0;
+        animate up { duration: Theme.still ? 0ms : (450ms); easing: Ease.soft; }
+        y: root.height - self.up * (self.height + 24px);
+        width: min(told.preferred-width + 48px, root.width - 32px);
+        height: told.preferred-height + 28px;
+        visible: self.up > 0.001;
+        border-radius: 6px;
+        background: Theme.deep;
+        border-width: 1px;
+        border-color: Theme.accent;
+        told := Label { width: min(self.preferred-width, root.width - 80px); text: App.app-updated; font-weight: 600; horizontal-alignment: center; }
+        Timer { interval: 6s; running: App.app-told && root.dark < 0.01; triggered => { App.app-told = false; } }
+    }
+
+    // (the black stays until its own fade has ended: App.intro is 0 as soon as the fade begins)
+    property <float> dark: App.intro;
+    animate dark { duration: Theme.still ? 0ms : (App.intro > 0 ? 0ms : 900ms); easing: ease; }
+    if root.dark > 0.001 : Rectangle {
+        background: #000000;
+        opacity: root.dark;
+        TouchArea { enabled: App.intro > 0; clicked => { App.skip-intro(); } }
+        Image { width: min(240px, min(root.width, root.height) * 0.4); height: self.width; source: App.boot; }
+    }
+    Cancel-asks {
+        y: 44px;
+        height: root.height - 44px - 52px;
+        // (a backup that ends meanwhile takes the question away)
+        open: App.cancel-asks && (root.now == Page.backing-up || (root.now == Page.operation && App.operation-cancels && !App.operation-done));
+    }
+    Settings { y: 44px; height: root.height - 44px - 52px; }
+    // Reserve space for the preview controls rather than obscuring page actions.
+    Rectangle {
+        y: root.height - 52px;
+        height: 52px;
+        background: Theme.deep;
+        HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            spacing: 12px;
+            Label { text: App.live ? "Device detection · " + App.connection-status : "UI preview · sample data"; font-size: 12px; color: Theme.dim; vertical-alignment: center; horizontal-stretch: 1; min-width: 0px; wrap: no-wrap; overflow: elide; }
+            if App.live : Button { small: true; text: "Refresh"; clicked => { App.check-again(); } }
+            if !App.live : Select { label: "Preview page"; options: root.preview-pages; index <=> root.preview-index; chosen(i) => { root.preview-page(i); } }
+        }
+    }
+    if root.licences-open : Rectangle {
+        y: 44px;
+        height: root.height - 44px - 52px;
+        background: Theme.bg;
+        VerticalLayout {
+            padding: 24px;
+            spacing: 16px;
+            Label { text: "Licences · Made with Slint"; font-size: 24px; font-weight: 600; }
+            Rectangle {
+                width: 280px;
+                height: 180px;
+                horizontal-stretch: 0;
+                background: #ffffff;
+                border-radius: 6px;
+                AboutSlint { width: 100%; height: 100%; }
+            }
+            ScrollView {
+                VerticalLayout {
+                    Label { text: root.licence-text; font-size: 13px; }
+                }
+            }
+            Button { text: "Close"; clicked => { root.licences-open = false; } }
+        }
+    }
+    Title-bar { y: 0; }
+    if !App.maximised : Rectangle {
+        Edge { side: 0; y: 0; height: 5px; mouse-cursor: n-resize; }
+        Edge { side: 4; y: parent.height - 5px; height: 5px; mouse-cursor: s-resize; }
+        Edge { side: 6; x: 0; width: 5px; mouse-cursor: w-resize; }
+        Edge { side: 2; x: parent.width - 5px; width: 5px; mouse-cursor: e-resize; }
+        Edge { side: 7; x: 0; y: 0; width: 10px; height: 10px; mouse-cursor: nw-resize; }
+        Edge { side: 1; x: parent.width - 10px; y: 0; width: 10px; height: 10px; mouse-cursor: ne-resize; }
+        Edge { side: 3; x: parent.width - 10px; y: parent.height - 10px; width: 10px; height: 10px; mouse-cursor: se-resize; }
+        Edge { side: 5; x: 0; y: parent.height - 10px; width: 10px; height: 10px; mouse-cursor: sw-resize; }
+    }
+}
