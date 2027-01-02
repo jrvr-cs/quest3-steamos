@@ -2,7 +2,7 @@
 """Checks q2sleep's standby on a PC with a made-up /proc and /sys: what it stops, what wakes it, and that everything is put
 back however it ends; that src/init/init carries the same text and switches sleep on once.
 With --linux (as root on Linux, CI only): stops and wakes real processes started the way the port starts Steam."""
-import json, os, shutil, signal, struct, subprocess, sys, tempfile, time, types
+import json, math, os, shutil, signal, struct, subprocess, sys, tempfile, time, types
 from pathlib import Path
 R = Path(__file__).resolve().parent.parent
 if os.name == 'nt':
@@ -241,6 +241,14 @@ s = watch({1: ('prox', PROX(2)), 50: ('prox', PROX(3)), 70: nap, 900: quit_}); a
 s = watch({1: ('prox', PROX(2)), 50: ('prox', PROX(3)), 70: nap, 100: ('prox', PROX(3)), 900: quit_}); assert 'systemctl suspend -i' in s.ran and 155 <= s.t < 175, s.t
 vr = lambda state: lambda s: s.put('/tmp/q2vr/state', state)
 s = watch({1: ('prox', PROX(2)), 100: ('prox', PROX(3)), 155: vr('starting'), 200: vr('running')}); assert 'systemctl suspend -i' in s.ran and 258 <= s.t < 275, s.t
+
+def heads(turning):
+    def fill(s):
+        s.put('/dev/shm/quest3-stream.on', ''); s.put('/dev/shm/q3heads', 'x'); f = s.dir / 'dev/shm/q3heads'
+        f.write_bytes(bytes(64) + b''.join(struct.pack('<d4f', s.t - 9 + k, math.cos(a), math.sin(a), 0, 0) for k in range(10) for a in [0.05 * k * turning]))
+    return fill
+s = watch({1: ('prox', PROX(2)), 100: ('prox', PROX(3)), 155: heads(1), 172: heads(1), 186: heads(0)}); assert 'systemctl suspend -i' in s.ran and 185 <= s.t < 215, s.t
+s = watch({1: ('prox', PROX(2)), 100: ('prox', PROX(3)), 155: heads(0)}); assert 160 <= s.t < 175, s.t
 
 # init: same text, the display blanking q2sleep needs, sleep on once and off when its file is deleted
 init = (R / 'image/src/init/init').read_text(encoding='utf-8')
