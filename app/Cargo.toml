@@ -1,6 +1,6 @@
 [package]
 name = "quest3-steamos-app"
-description = "Quest3-SteamOS desktop companion: headset detection and a bootloader check. Does not install; see quest3/ for the working installer."
+description = "Quest3-SteamOS desktop companion: headset detection and root/bootloader checks. Does not install; see quest3/ for the working installer."
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.95"

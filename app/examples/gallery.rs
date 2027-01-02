@@ -72,8 +72,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let device_check_cases = [
         ("reading", None),
-        ("ready", Some(Ok(true))),
-        ("not-unlocked", Some(Ok(false))),
+        ("ready", Some(Ok((true, true)))),
+        ("not-rooted", Some(Ok((false, true)))),
+        ("not-unlocked", Some(Ok((true, false)))),
         ("read-error", Some(Err("Example check timeout"))),
     ];
     for (theme, look) in [("dark", Look::Dark), ("light", Look::Light)] {

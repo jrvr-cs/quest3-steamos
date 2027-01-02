@@ -1,7 +1,7 @@
 # Quest3-SteamOS desktop app
 
 **This app cannot install SteamOS yet.** It only detects a connected headset
-over ADB and checks its bootloader lock state; it has no
+over ADB and checks its root access and bootloader lock state; it has no
 installer backend. For the project's actual, working installer, see
 [`quest3/`](../quest3/) (`python quest3/installer.py`, see the repository
 [README](../README.md)).
@@ -20,26 +20,27 @@ device identity when rows move. Detection only; this repository targets the
 Quest 3 only (the only headset it can be tested on), so Quest 3S recognition
 is for reference, not support — there is no Quest 3S install pipeline here.
 
-After device selection, Continue opens Connection details and runs one
-read-only ADB check against that selected headset:
+After device selection, Continue opens Connection details and runs two
+read-only ADB checks against that selected headset:
 
 | Check | Command | Ready when |
 | --- | --- | --- |
+| Root access | `su -c id` | output contains `uid=0` |
 | Bootloader | `getprop ro.boot.flash.locked` | `0` (unlocked) |
 
-Continuing to the planned pipeline needs an unlocked bootloader. Root access
-is not needed, because the installer does not use it. A locked bootloader, or a
-read failure, shows an error and blocks Continue; retrying re-runs the check, and changing devices or disconnecting
+Continuing to the planned pipeline needs both: root access and an unlocked
+bootloader. Either missing, or a read failure, shows an error and blocks
+Continue; retrying re-runs both checks, and changing devices or disconnecting
 invalidates earlier results. Installation and device management are not
-implemented. The check does not write to the device, flash anything, or invoke
-the existing Python scripts; passing it lets Continue show the planned
+implemented. Neither check writes to the device, flashes anything, or invokes
+the existing Python scripts; passing both lets Continue show the planned
 pipeline on the Installing page (below), and does not unblock the installer
 backend check above, which stays "Not connected." Use `--preview` for the
 separate sample-data page gallery; that mode never starts the ADB monitor.
 
 ### Planned pipeline (not yet downloading or writing anything)
 
-A bootloader-unlocked headset's Installing page lists what `src/install.rs`
+A rooted, bootloader-unlocked headset's Installing page lists what `src/install.rs`
 currently has to say about an install pipeline: nothing yet, for either
 headset. Each shows a single placeholder line pointing to `quest3/` as this
 project's real, working installer instead. Nothing here downloads, assembles,
@@ -95,8 +96,8 @@ between Windows and WSL. Run the app alongside the working ADB environment.
 | `ui/bars.slint` | Window controls, steps, tabs and settings |
 | `ui/main.slint` | Window shell, alternating page transitions and preview selector |
 | `src/gui.rs` | Shared UI callbacks and sample data for preview mode |
-| `src/adb.rs` | ADB inventory, selected-device bootloader-unlock check and bounded server startup |
-| `src/connection.rs` | Background monitor, device selection and asynchronous bootloader check |
+| `src/adb.rs` | ADB inventory, selected-device root/bootloader-unlock checks and bounded server startup |
+| `src/connection.rs` | Background monitor, device selection and asynchronous root/bootloader checks |
 | `src/install.rs` | Planned install pipeline stages shown on the Installing page; describes, never runs |
 | `lang/en.json` | English strings; add `lang/<code>.json` to register a language |
 | `build.rs` | Validates catalogs and compiles strings and Slint into the binary |

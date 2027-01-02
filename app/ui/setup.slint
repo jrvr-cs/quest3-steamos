@@ -236,7 +236,7 @@ export component Wrong-page inherits Body {
 export component Checks-page inherits Body {
     Title { text: App.live ? "Connection details" : App.checks-ok ? T.checks-ok : App.checks-busy ? T.checks-look : T.checks-not; }
     if App.live && App.checks-blocked : Notice {
-        title: "Bootloader check";
+        title: "Root / bootloader check error";
         text: App.checks-error;
         tint: Theme.bad;
         narrow: root.inner < 640px;

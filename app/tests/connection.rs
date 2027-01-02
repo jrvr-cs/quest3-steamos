@@ -37,16 +37,16 @@ fn live_states_selection_disconnect_and_operation_boundaries() {
     assert_eq!(app.get_connection_status(), "Headset connected");
     let request = state
         .next(&ui)
-        .expect("selected headset starts a bootloader check");
+        .expect("selected headset starts a root/bootloader check");
     assert_eq!(gui::current(&ui), Page::Checks);
     assert!(app.get_checks_busy());
     assert!(!app.get_device_ready());
-    state.finish_check(&ui, &request, Ok(true));
+    state.finish_check(&ui, &request, Ok((true, true)));
     assert!(app.get_device_ready());
     assert!(!app.get_checks_blocked());
     assert!(
         app.get_checks_ok(),
-        "an unlocked bootloader alone lets the user continue to the planned pipeline"
+        "root access and an unlocked bootloader let the user continue to the planned pipeline"
     );
     assert!(
         state.next(&ui).is_none(),
@@ -64,13 +64,18 @@ fn live_states_selection_disconnect_and_operation_boundaries() {
     app.invoke_back();
     assert_eq!(gui::current(&ui), Page::Checks);
     let request = state.begin_device_check(&ui).unwrap();
-    state.finish_check(&ui, &request, Ok(true));
+    state.finish_check(&ui, &request, Ok((true, true)));
     assert!(app.get_device_ready());
     let request = state.begin_device_check(&ui).unwrap();
-    state.finish_check(&ui, &request, Ok(false));
+    state.finish_check(&ui, &request, Ok((false, true)));
     assert!(app.get_checks_blocked());
     assert!(!app.get_device_ready());
-    assert!(app.get_checks_error().contains("bootloader is locked"));
+    assert!(app.get_checks_error().contains("not rooted"));
+    let request = state.begin_device_check(&ui).unwrap();
+    state.finish_check(&ui, &request, Ok((true, false)));
+    assert!(app.get_checks_blocked());
+    assert!(!app.get_device_ready());
+    assert!(app.get_checks_error().contains("not bootloader-unlocked"));
     let request = state.begin_device_check(&ui).unwrap();
     state.finish_check(&ui, &request, Err("Example read failure".into()));
     assert!(app.get_checks_blocked());
@@ -85,7 +90,7 @@ fn live_states_selection_disconnect_and_operation_boundaries() {
     assert_eq!(gui::current(&ui), Page::Connect);
     assert_eq!(app.get_device_index(), -1);
     assert_eq!(app.get_headset(), Headset::Away);
-    state.finish_check(&ui, &stale, Ok(true));
+    state.finish_check(&ui, &stale, Ok((true, true)));
     assert!(
         !app.get_device_ready(),
         "ignore a check response after disconnect"
@@ -109,7 +114,7 @@ fn live_states_selection_disconnect_and_operation_boundaries() {
     );
     let request = state.next(&ui).unwrap();
     state.select(&ui, 0);
-    state.finish_check(&ui, &request, Ok(true));
+    state.finish_check(&ui, &request, Ok((true, true)));
     assert!(
         !app.get_device_ready(),
         "ignore a response for a different selected headset"

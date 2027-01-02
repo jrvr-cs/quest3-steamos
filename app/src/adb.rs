@@ -278,6 +278,18 @@ pub fn query(server: SocketAddr) -> Result<Vec<Device>, String> {
     exchange(&mut stream)
 }
 
+/// Whether `su` grants root to an ADB shell command, read with one fixed,
+/// read-only `su -c id`. A missing/denied `su` looks the same as no root:
+/// this only distinguishes "got uid 0" from "did not," never why.
+pub fn read_root(server: SocketAddr, serial: &str) -> Result<bool, String> {
+    let mut stream = connect(server, "Cannot reach the ADB server to check root access.")?;
+    Ok(interpret_root(&read_shell_on(&mut stream, serial, "su -c id")?))
+}
+
+fn interpret_root(output: &str) -> bool {
+    output.contains("uid=0")
+}
+
 /// Whether the bootloader is unlocked, read with one fixed, read-only
 /// `getprop ro.boot.flash.locked` (`0` unlocked, `1` locked, as Meta/AOSP
 /// devices report it).
@@ -517,13 +529,13 @@ mod tests {
 
     #[test]
     fn shell_check_targets_one_device_with_the_exact_fixed_command() {
-        let mut wire = Wire::new("OKAYOKAY0\n");
+        let mut wire = Wire::new("OKAYOKAYuid=0(root) gid=0(root)\n");
         assert_eq!(
-            read_shell_on(&mut wire, "demo-a", "getprop ro.boot.flash.locked").unwrap(),
-            "0"
+            read_shell_on(&mut wire, "demo-a", "su -c id").unwrap(),
+            "uid=0(root) gid=0(root)"
         );
         let transport = "host:transport:demo-a";
-        let command = "shell:getprop ro.boot.flash.locked";
+        let command = "shell:su -c id";
         assert_eq!(
             wire.output,
             format!(
@@ -534,19 +546,22 @@ mod tests {
             .as_bytes()
         );
         for reply in ["OKAYOKAY", "FAIL0004gone"] {
-            let result = read_shell_on(&mut Wire::new(reply), "demo-a", "getprop ro.boot.flash.locked");
+            let result = read_shell_on(&mut Wire::new(reply), "demo-a", "su -c id");
             if reply.starts_with("FAIL") {
                 assert!(result.is_err());
             } else {
-                // An empty, successful response is valid output (e.g. the property is not set).
+                // An empty, successful response is valid output (e.g. "su" ran but printed nothing).
                 assert_eq!(result.unwrap(), "");
             }
         }
-        assert!(read_shell_on(&mut Wire::new("OKAYOKAY"), "", "getprop ro.boot.flash.locked").is_err());
+        assert!(read_shell_on(&mut Wire::new("OKAYOKAY"), "", "su -c id").is_err());
     }
 
     #[test]
-    fn bootloader_results_are_interpreted_from_exact_output() {
+    fn root_and_bootloader_results_are_interpreted_from_exact_output() {
+        assert!(interpret_root("uid=0(root) gid=0(root) groups=0(root)"));
+        assert!(!interpret_root("/system/bin/sh: su: not found"));
+        assert!(!interpret_root(""));
         assert_eq!(interpret_bootloader_unlocked("0"), Ok(true));
         assert_eq!(interpret_bootloader_unlocked("1"), Ok(false));
         assert!(interpret_bootloader_unlocked("").is_err());
