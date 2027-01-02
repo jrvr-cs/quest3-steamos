@@ -32,6 +32,8 @@ static VKAPI_ATTR void VKAPI_CALL f_begin(VkCommandBuffer c, const VkRenderPassB
 static VKAPI_ATTR void VKAPI_CALL f_bindp(VkCommandBuffer c, VkPipelineBindPoint b, VkPipeline p) { bound = (uint64_t)p; }
 static VKAPI_ATTR void VKAPI_CALL f_binds(VkCommandBuffer c, VkPipelineBindPoint b, VkPipelineLayout l, uint32_t f, uint32_t n, const VkDescriptorSet *s, uint32_t m, const uint32_t *o) { }
 static VKAPI_ATTR void VKAPI_CALL f_draw(VkCommandBuffer c, uint32_t a, uint32_t b, uint32_t d, int32_t e, uint32_t f) { drawn[draws++ & 7] = bound; }
+static int clears; static uint32_t cleared;
+static VKAPI_ATTR void VKAPI_CALL f_clear(VkCommandBuffer c, uint32_t n, const VkClearAttachment *a, uint32_t m, const VkClearRect *r) { clears++; cleared = r->rect.extent.width; if (n != 1 || m != 1 || a->clearValue.color.float32[3] != 0 || r->layerCount != 1) wrong++; }
 #define USE(type, name, fn) type name = (type)v_proc("vk" #name, (PFN_vkVoidFunction)fn)
 static PFN_vkCreateImage make_image; static PFN_vkCreateImageView make_view;
 static VkImageView picture_as(uint32_t w, uint32_t h, uint32_t layers, VkFormat format)
@@ -97,9 +99,29 @@ int main(void)
 	CHECK(v_lens[0].n == 1 && v_lens[0].k[2] == 1216 && v_lens[0].k[3] == 4864 && v_lens[0].k[5] == 3264 && v_lens[1].n == 2 && v_lens[1].k[2] == 3264 && v_lens[2].n == 3 && v_lens[2].k[6] == 200 && !v_lens[3].n);
 	CHECK(v_lens[0].k[1] == ((2166136261u ^ 1) * 16777619u ^ 2) * 16777619u);
 	v_lens_note(cb, v_since + 5000000001ull); CHECK(v_lens[1].n == 0);
+	static const struct { uint32_t w, h; int video, second, draws, clears; } steps[] = { { 1520, 1644, 1, 0, 0, 1 }, { 1520, 1644, 1, 1, 1, 0 }, { 3264, 1744, 1, 0, 1, 0 }, { 1520, 1644, 0, 0, 1, 0 } };
+	VkImageView film = picture_as(1216, 4864, 1, VK_FORMAT_G8_B8R8_2PLANE_420_UNORM);
+	vn_CmdClearAttachments = f_clear;
+	for (int off = 0; off < 2; off++) {
+		v_stream = off ? "/nowhere" : "/proc/self/comm"; v_looked = 0;
+		for (unsigned i = 0; i < sizeof steps / sizeof *steps; i++) {
+			VkImageView to = picture(steps[i].w, steps[i].h, 2);
+			VkFramebufferCreateInfo fi = { VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, 0, 0, 0, 1, &to, 1, 1, 1 }; VkFramebuffer fb; CreateFramebuffer(dv, &fi, 0, &fb);
+			VkRenderPassBeginInfo bi = { VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, 0, 0, fb, { { 0, 0 }, { steps[i].w, steps[i].h } } };
+			CmdBeginRenderPass(cb, &bi, 0); draws = clears = 0;
+			for (int n = !steps[i].second; n < 2; n++) {
+				VkDescriptorImageInfo im = { 0, steps[i].video && n ? film : bright, 0 };
+				VkWriteDescriptorSet w = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, 0, set, 9, 0, 1, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, &im };
+				UpdateDescriptorSets(dv, 1, &w, 0, 0);
+				CmdDrawIndexed(cb, 6, 1, 0, 0, 0);
+			}
+			CHECK(draws == (off ? 1 + steps[i].second : steps[i].draws) && clears == (off ? 0 : steps[i].clears) && (!clears || cleared == steps[i].w));
+		}
+	}
 	v_stream = "/nowhere"; v_looked = 0; CmdDrawIndexed(cb, 6, 1, 0, 0, 0); CHECK(!v_lens[0].n && !v_streams);
 	DestroyPipeline(dv, pipe[0], 0); DestroyPipeline(dv, pipe[1], 0);
 	CHECK(gone == 4);
+	CHECK(!wrong);
 	printf("screenshots get their own drawing step, nothing else does\n");
 	exit(0);
 }

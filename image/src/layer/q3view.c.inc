@@ -6,7 +6,7 @@
 struct v_entry { uint64_t key; uint64_t v, lit; uint32_t n[4]; };
 enum { V_IMAGE, V_VIEW, V_FRAME, V_SHADER, V_PIPE, V_SET, V_KINDS };
 static struct v_entry v_tab[V_KINDS][V_TAB];
-static struct v_cb { VkCommandBuffer cb; uint64_t target, pipe, set; } v_cbs[16];
+static struct v_cb { VkCommandBuffer cb; uint64_t target, pipe, set; VkRect2D area; int drawn; } v_cbs[16];
 static qmutex v_lock;
 static VkShaderModule v_module; static VkDevice v_device;
 static int v_made, v_told;
@@ -57,12 +57,12 @@ static PFN_vkCreateShaderModule vn_CreateShaderModule; static PFN_vkCreateGraphi
 static PFN_vkGetSwapchainImagesKHR vn_GetSwapchainImagesKHR; static PFN_vkUpdateDescriptorSets vn_UpdateDescriptorSets; static PFN_vkDestroyDevice vn_DestroyDevice;
 static PFN_vkCmdBeginRenderPass vn_CmdBeginRenderPass; static PFN_vkCmdBeginRenderPass2 vn_CmdBeginRenderPass2, vn_CmdBeginRenderPass2KHR;
 static PFN_vkCmdBeginRendering vn_CmdBeginRendering, vn_CmdBeginRenderingKHR; static PFN_vkCmdBindPipeline vn_CmdBindPipeline;
-static PFN_vkCmdBindDescriptorSets vn_CmdBindDescriptorSets; static PFN_vkCmdDraw vn_CmdDraw; static PFN_vkCmdDrawIndexed vn_CmdDrawIndexed; static PFN_vkCmdDispatch vn_CmdDispatch;
+static PFN_vkCmdBindDescriptorSets vn_CmdBindDescriptorSets; static PFN_vkCmdDraw vn_CmdDraw; static PFN_vkCmdDrawIndexed vn_CmdDrawIndexed; static PFN_vkCmdDispatch vn_CmdDispatch; static PFN_vkCmdClearAttachments vn_CmdClearAttachments;
 
 #define V_LENS 10
 static struct v_lens { uint32_t k[7], n; } v_lens[V_LENS];
 static const char *v_stream = "/dev/shm/quest3-stream.on";
-static uint64_t v_looked, v_since; static int v_streams; static unsigned v_more, v_computed;
+static uint64_t v_looked, v_since; static int v_streams; static unsigned v_more, v_computed, v_cleared, v_skipped;
 
 static void v_lens_tell(uint64_t now)
 {
@@ -72,8 +72,9 @@ static void v_lens_tell(uint64_t now)
 		at += snprintf(b + at, sizeof b - at, " %ux %08x %08x %ux%u f%u>%ux%u", v_lens[i].n, k[0], k[1], k[2], k[3], k[4], k[5], k[6]);
 	}
 	if (at) qlog("lens: %u ms:%s, more %u, computed %u", (unsigned)((now - v_since) / 1000000), b, v_more, v_computed);
+	if (v_cleared || v_skipped) qlog("lens: raw video kept out of the menus' picture, %u cleared, %u left out", v_cleared, v_skipped);
 	memset(v_lens, 0, sizeof v_lens);
-	v_more = v_computed = 0; v_since = now;
+	v_more = v_computed = v_cleared = v_skipped = 0; v_since = now;
 }
 static int v_lens_on(uint64_t now)
 {
@@ -105,6 +106,29 @@ static void v_lens_note(VkCommandBuffer cb, uint64_t now)
 		}
 	}
 	pthread_mutex_unlock(&v_lock);
+}
+
+static int v_raw(VkCommandBuffer cb)
+{
+	VkRect2D area = { 0 };
+	pthread_mutex_lock(&v_lock);
+	struct v_cb *c = v_cb_of(cb);
+	struct v_entry *to = v_streams ? v_picture(c->target) : 0, *s = v_find(V_SET, c->set, 0), *from = s ? v_picture(s->v) : 0;
+	int first = !c->drawn++, raw = to && from && from->n[3] == VK_FORMAT_G8_B8R8_2PLANE_420_UNORM && (to->n[0] != DW || to->n[1] != DH);
+	if (raw) area = c->area;
+	if (raw && first && !vn_CmdClearAttachments) {
+		struct dev *d = dev_of(cb);
+		if (d) vn_CmdClearAttachments = (PFN_vkCmdClearAttachments)d->gdpa(d->dev, "vkCmdClearAttachments");
+	}
+	int clear = raw && first && area.extent.width && vn_CmdClearAttachments;
+	if (clear) v_cleared++; else if (raw) v_skipped++;
+	pthread_mutex_unlock(&v_lock);
+	if (clear) {
+		VkClearAttachment what = { VK_IMAGE_ASPECT_COLOR_BIT, 0 };
+		VkClearRect where = { area, 0, 1 };
+		vn_CmdClearAttachments(cb, 1, &what, 1, &where);
+	}
+	return raw;
 }
 
 static VkPipeline v_swap(VkCommandBuffer cb, uint32_t points, int indexed)
@@ -261,10 +285,11 @@ static VKAPI_ATTR void VKAPI_CALL v_UpdateDescriptorSets(VkDevice dv, uint32_t n
 	pthread_mutex_unlock(&v_lock);
 	vn_UpdateDescriptorSets(dv, n, w, nc, c);
 }
-static void v_pass(VkCommandBuffer cb, uint64_t view)
+static void v_pass(VkCommandBuffer cb, uint64_t view, VkRect2D area)
 {
 	pthread_mutex_lock(&v_lock);
-	v_cb_of(cb)->target = view;
+	struct v_cb *c = v_cb_of(cb);
+	c->target = view; c->area = area; c->drawn = 0;
 	pthread_mutex_unlock(&v_lock);
 }
 static void v_begin(VkCommandBuffer cb, const VkRenderPassBeginInfo *b)
@@ -275,13 +300,13 @@ static void v_begin(VkCommandBuffer cb, const VkRenderPassBeginInfo *b)
 	pthread_mutex_unlock(&v_lock);
 	for (const VkBaseInStructure *p = b->pNext; p; p = p->pNext)
 		if (p->sType == VK_STRUCTURE_TYPE_RENDER_PASS_ATTACHMENT_BEGIN_INFO && ((const VkRenderPassAttachmentBeginInfo *)p)->attachmentCount) view = (uint64_t)((const VkRenderPassAttachmentBeginInfo *)p)->pAttachments[0];
-	v_pass(cb, view);
+	v_pass(cb, view, b->renderArea);
 }
 static VKAPI_ATTR void VKAPI_CALL v_CmdBeginRenderPass(VkCommandBuffer cb, const VkRenderPassBeginInfo *b, VkSubpassContents c) { v_begin(cb, b); vn_CmdBeginRenderPass(cb, b, c); }
 static VKAPI_ATTR void VKAPI_CALL v_CmdBeginRenderPass2(VkCommandBuffer cb, const VkRenderPassBeginInfo *b, const VkSubpassBeginInfo *s) { v_begin(cb, b); vn_CmdBeginRenderPass2(cb, b, s); }
 static VKAPI_ATTR void VKAPI_CALL v_CmdBeginRenderPass2KHR(VkCommandBuffer cb, const VkRenderPassBeginInfo *b, const VkSubpassBeginInfo *s) { v_begin(cb, b); vn_CmdBeginRenderPass2KHR(cb, b, s); }
-static VKAPI_ATTR void VKAPI_CALL v_CmdBeginRendering(VkCommandBuffer cb, const VkRenderingInfo *i) { v_pass(cb, i->colorAttachmentCount ? (uint64_t)i->pColorAttachments[0].imageView : 0); vn_CmdBeginRendering(cb, i); }
-static VKAPI_ATTR void VKAPI_CALL v_CmdBeginRenderingKHR(VkCommandBuffer cb, const VkRenderingInfo *i) { v_pass(cb, i->colorAttachmentCount ? (uint64_t)i->pColorAttachments[0].imageView : 0); vn_CmdBeginRenderingKHR(cb, i); }
+static VKAPI_ATTR void VKAPI_CALL v_CmdBeginRendering(VkCommandBuffer cb, const VkRenderingInfo *i) { v_pass(cb, i->colorAttachmentCount ? (uint64_t)i->pColorAttachments[0].imageView : 0, i->renderArea); vn_CmdBeginRendering(cb, i); }
+static VKAPI_ATTR void VKAPI_CALL v_CmdBeginRenderingKHR(VkCommandBuffer cb, const VkRenderingInfo *i) { v_pass(cb, i->colorAttachmentCount ? (uint64_t)i->pColorAttachments[0].imageView : 0, i->renderArea); vn_CmdBeginRenderingKHR(cb, i); }
 static VKAPI_ATTR void VKAPI_CALL v_CmdBindPipeline(VkCommandBuffer cb, VkPipelineBindPoint bp, VkPipeline p)
 {
 	if (bp == VK_PIPELINE_BIND_POINT_GRAPHICS) { pthread_mutex_lock(&v_lock); v_cb_of(cb)->pipe = (uint64_t)p; pthread_mutex_unlock(&v_lock); }
@@ -294,7 +319,6 @@ static VKAPI_ATTR void VKAPI_CALL v_CmdBindDescriptorSets(VkCommandBuffer cb, Vk
 }
 static VkPipeline v_before(VkCommandBuffer cb, uint32_t points, int indexed)
 {
-	v_lens_note(cb, now_ns());
 	if (!v_made) return 0;
 	VkPipeline ours = v_swap(cb, points, indexed);
 	if (ours) vn_CmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, ours);
@@ -313,8 +337,8 @@ static VKAPI_ATTR void VKAPI_CALL v_CmdDispatch(VkCommandBuffer cb, uint32_t x, 
 	pthread_mutex_lock(&v_lock); if (v_streams) v_computed++; pthread_mutex_unlock(&v_lock);
 	vn_CmdDispatch(cb, x, y, z);
 }
-static VKAPI_ATTR void VKAPI_CALL v_CmdDraw(VkCommandBuffer cb, uint32_t n, uint32_t ic, uint32_t fv, uint32_t fi) { VkPipeline o = v_before(cb, n, 0); vn_CmdDraw(cb, n, ic, fv, fi); v_after(cb, o); }
-static VKAPI_ATTR void VKAPI_CALL v_CmdDrawIndexed(VkCommandBuffer cb, uint32_t n, uint32_t ic, uint32_t fi, int32_t vo, uint32_t fin) { VkPipeline o = v_before(cb, n, 1); vn_CmdDrawIndexed(cb, n, ic, fi, vo, fin); v_after(cb, o); }
+static VKAPI_ATTR void VKAPI_CALL v_CmdDraw(VkCommandBuffer cb, uint32_t n, uint32_t ic, uint32_t fv, uint32_t fi) { v_lens_note(cb, now_ns()); if (v_raw(cb)) return; VkPipeline o = v_before(cb, n, 0); vn_CmdDraw(cb, n, ic, fv, fi); v_after(cb, o); }
+static VKAPI_ATTR void VKAPI_CALL v_CmdDrawIndexed(VkCommandBuffer cb, uint32_t n, uint32_t ic, uint32_t fi, int32_t vo, uint32_t fin) { v_lens_note(cb, now_ns()); if (v_raw(cb)) return; VkPipeline o = v_before(cb, n, 1); vn_CmdDrawIndexed(cb, n, ic, fi, vo, fin); v_after(cb, o); }
 
 static const struct { const char *name; void *fn; void **next; } v_fns[] = {
 #define V(n) { "vk" #n, (void *)v_##n, (void **)&vn_##n },
